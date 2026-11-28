@@ -3,6 +3,14 @@ import { HttpError } from "./http";
 
 const providerSchema = z.enum(["stripe", "github", "razorpay", "shopify", "slack", "svix", "hmac_sha256"]);
 const encodingSchema = z.enum(["hex", "prefixed_hex", "base64"]);
+export const backoffStrategySchema = z.enum(["exponential", "fixed"]);
+
+export const retryPolicySchema = z.object({
+  maxAttempts: z.number().int().min(1).max(10),
+  backoffStrategy: backoffStrategySchema.default("exponential"),
+  initialDelaySeconds: z.number().int().min(5).max(3_600).default(30),
+  maxDelaySeconds: z.number().int().min(5).max(86_400).default(3_600),
+});
 
 const contentType = z
   .string()
@@ -36,6 +44,10 @@ export const updateEndpointSchema = z.object({
   toleranceSeconds: z.number().int().min(0).max(86_400).optional(),
   retentionDays: z.number().int().min(1).max(30).optional(),
   burstThreshold: z.number().int().min(0).max(100_000).optional(),
+  retryMaxAttempts: z.number().int().min(1).max(10).optional(),
+  retryBackoffStrategy: backoffStrategySchema.optional(),
+  retryInitialDelaySeconds: z.number().int().min(5).max(3_600).optional(),
+  retryMaxDelaySeconds: z.number().int().min(5).max(86_400).optional(),
 });
 
 const timeString = z
@@ -71,6 +83,7 @@ export const replaySchema = z.object({
     .optional(),
   body: z.string().max(1_200_000).optional(),
   includeSensitive: z.boolean().optional(),
+  retry: retryPolicySchema.optional(),
 });
 
 export const sampleSchema = z.object({

@@ -554,7 +554,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
             </ul>
             {nextCursor && (
               <div className="p-3">
-                <Button type="button" variant="outline" size="sm" onClick={() => token && void loadList(token, nextCursor)}>
+                <Button type="button" variant="outline" size="sm" onClick={() => (token || session) && void loadList(token, nextCursor)}>
                   Load earlier
                 </Button>
               </div>
@@ -586,10 +586,11 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
             </div>
           )}
           {detailError && <p className="p-6 text-sm text-destructive">{detailError}</p>}
-          {detail && token && (
+          {detail && (token || session) && (
             <EventDetail
               endpointId={endpointId}
               token={token}
+              endpoint={endpoint ?? undefined}
               event={detail}
               reveal={reveal}
               now={now}

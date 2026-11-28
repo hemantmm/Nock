@@ -1,4 +1,4 @@
-import { Prisma, type Endpoint, type Event, type Replay } from "@prisma/client";
+import { Prisma, type Endpoint, type Event, type Replay, type ReplaySchedule } from "@prisma/client";
 import { publish } from "./bus";
 import { createAlert } from "./alerts";
 import { generateId } from "./crypto";
@@ -6,7 +6,16 @@ import { authorizeEndpoint, signingSecretOf } from "./endpoints";
 import { prisma } from "./db";
 import { headersText } from "./headers";
 import { isProvider, isSigningEncoding } from "./providers";
-import type { EventDetail, EventSummary, HeaderPair, ReplayView, VerificationResult } from "./types";
+import type {
+  BackoffStrategy,
+  EventDetail,
+  EventSummary,
+  HeaderPair,
+  ReplayScheduleStatus,
+  ReplayScheduleView,
+  ReplayView,
+  VerificationResult,
+} from "./types";
 import { verifyRequest } from "./verify";
 import { decodeUtf8 } from "./verify/diagnose";
 
@@ -190,17 +199,27 @@ export async function listEvents(
   return { events: page.map(toSummary), nextCursor };
 }
 
-export async function getEvent(endpointId: string, eventId: string): Promise<(Event & { replays: Replay[] }) | null> {
+export async function getEvent(
+  endpointId: string,
+  eventId: string,
+): Promise<(Event & { replays: Replay[]; replaySchedules: ReplaySchedule[] }) | null> {
   return prisma.event.findFirst({
     where: { id: eventId, endpointId },
-    include: { replays: { orderBy: { createdAt: "desc" }, take: 20 } },
+    include: {
+      replays: { orderBy: { createdAt: "desc" }, take: 20 },
+      replaySchedules: { orderBy: { createdAt: "desc" }, take: 20 },
+    },
   });
 }
 
 export async function getOwnedEvent(req: Request, eventId: string) {
   const event = await prisma.event.findUnique({
     where: { id: eventId },
-    include: { endpoint: true, replays: { orderBy: { createdAt: "desc" }, take: 20 } },
+    include: {
+      endpoint: true,
+      replays: { orderBy: { createdAt: "desc" }, take: 20 },
+      replaySchedules: { orderBy: { createdAt: "desc" }, take: 20 },
+    },
   });
   if (!event) return null;
   const allowed = await authorizeEndpoint(req, event.endpoint);
@@ -251,7 +270,7 @@ export function toSummary(event: Event): EventSummary {
   };
 }
 
-export function toDetail(event: Event & { replays: Replay[] }): EventDetail {
+export function toDetail(event: Event & { replays: Replay[]; replaySchedules?: ReplaySchedule[] }): EventDetail {
   const body = Buffer.from(event.body);
   return {
     ...toSummary(event),
@@ -259,6 +278,7 @@ export function toDetail(event: Event & { replays: Replay[] }): EventDetail {
     bodyText: event.bodyText,
     bodyBase64: body.toString("base64"),
     replays: event.replays.map(toReplay),
+    schedules: (event.replaySchedules ?? []).map(toReplaySchedule),
   };
 }
 
@@ -275,8 +295,43 @@ export function toReplay(replay: Replay): ReplayView {
     responseTruncated: replay.responseTruncated,
     latencyMs: replay.latencyMs,
     error: replay.error,
-    source: replay.source === "forward" ? "forward" : "replay",
+    source:
+      replay.source === "forward"
+        ? "forward"
+        : replay.source === "scheduled_retry"
+          ? "scheduled_retry"
+          : "replay",
+    scheduleId: replay.scheduleId ?? null,
+    attemptNumber: replay.attemptNumber,
     createdAt: replay.createdAt.toISOString(),
+  };
+}
+
+export function toReplaySchedule(schedule: ReplaySchedule): ReplayScheduleView {
+  const strategy: BackoffStrategy = schedule.backoffStrategy === "fixed" ? "fixed" : "exponential";
+  const status = (["pending", "running", "succeeded", "exhausted", "stopped"].includes(schedule.status)
+    ? schedule.status
+    : "pending") as ReplayScheduleStatus;
+  return {
+    id: schedule.id,
+    endpointId: schedule.endpointId,
+    eventId: schedule.eventId,
+    targetUrl: schedule.targetUrl,
+    method: schedule.method,
+    backoffStrategy: strategy,
+    initialDelaySeconds: schedule.initialDelaySeconds,
+    maxDelaySeconds: schedule.maxDelaySeconds,
+    maxAttempts: schedule.maxAttempts,
+    attemptCount: schedule.attemptCount,
+    status,
+    lastReplayId: schedule.lastReplayId,
+    lastError: schedule.lastError,
+    lastStatus: schedule.lastStatus,
+    nextRunAt: schedule.nextRunAt?.toISOString() ?? null,
+    stoppedAt: schedule.stoppedAt?.toISOString() ?? null,
+    completedAt: schedule.completedAt?.toISOString() ?? null,
+    createdAt: schedule.createdAt.toISOString(),
+    updatedAt: schedule.updatedAt.toISOString(),
   };
 }
 

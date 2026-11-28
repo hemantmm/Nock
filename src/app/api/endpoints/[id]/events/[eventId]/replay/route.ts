@@ -17,15 +17,16 @@ export async function POST(req: Request, context: RouteContext): Promise<Respons
     const event = await getEvent(endpoint.id, eventId);
     if (!event) return json({ error: "Request not found." }, 404);
     const body = parseSchema(replaySchema, await readJson(req, 2_000_000));
-    const replay = await replayCapturedEvent({
+    const result = await replayCapturedEvent({
       event,
       targetUrl: body.targetUrl,
       method: body.method,
       headers: body.headers,
       body: body.body,
       includeSensitive: body.includeSensitive,
+      retry: body.retry,
     });
-    return json({ replay });
+    return json(result);
   } catch (error) {
     return errorResponse(error);
   }

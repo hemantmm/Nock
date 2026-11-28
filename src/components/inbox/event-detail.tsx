@@ -15,11 +15,20 @@ import { formatBytes, formatAbsolute, formatRelative } from "@/lib/format";
 import { formatHeaderLines, parseHeaderLines } from "@/lib/headers";
 import { highlightJson, prettyBody } from "@/lib/json-view";
 import { redactHeaders } from "@/lib/redact";
-import type { EventDetail, HeaderPair, ReplayView, VerificationCheck } from "@/lib/types";
+import type {
+  BackoffStrategy,
+  EndpointView,
+  EventDetail,
+  HeaderPair,
+  ReplayScheduleView,
+  ReplayView,
+  VerificationCheck,
+} from "@/lib/types";
 
 export function EventDetail({
   endpointId,
   token,
+  endpoint,
   event,
   reveal,
   now,
@@ -27,6 +36,7 @@ export function EventDetail({
 }: {
   endpointId: string;
   token: string | null;
+  endpoint?: EndpointView;
   event: EventDetail;
   reveal: boolean;
   now: number;
@@ -105,7 +115,15 @@ export function EventDetail({
           <pre className="overflow-auto p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all">{curl}</pre>
         </section>
 
-        <ReplayPanel endpointId={endpointId} token={token} event={event} reveal={reveal} onReplayed={onReplayed} />
+        <ReplayPanel
+          endpointId={endpointId}
+          token={token}
+          endpoint={endpoint}
+          event={event}
+          reveal={reveal}
+          now={now}
+          onReplayed={onReplayed}
+        />
       </div>
     </div>
   );
@@ -216,23 +234,37 @@ function PairTable({ rows, empty }: { rows: HeaderPair[]; empty: string }) {
 function ReplayPanel({
   endpointId,
   token,
+  endpoint,
   event,
   reveal,
+  now,
   onReplayed,
 }: {
   endpointId: string;
   token: string | null;
+  endpoint?: EndpointView;
   event: EventDetail;
   reveal: boolean;
+  now: number;
   onReplayed: (event: EventDetail) => void;
 }) {
   const [targetUrl, setTargetUrl] = useState("https://example.com/webhooks");
   const [replayMethod, setReplayMethod] = useState(event.method);
   const [editing, setEditing] = useState(false);
   const [includeSensitive, setIncludeSensitive] = useState(false);
+  const [autoRetry, setAutoRetry] = useState((endpoint?.retryMaxAttempts ?? 1) > 1);
+  const [maxAttempts, setMaxAttempts] = useState(
+    String((endpoint?.retryMaxAttempts ?? 1) > 1 ? endpoint!.retryMaxAttempts : 3),
+  );
+  const [backoffStrategy, setBackoffStrategy] = useState<BackoffStrategy>(
+    endpoint?.retryBackoffStrategy ?? "exponential",
+  );
+  const [initialDelaySeconds, setInitialDelaySeconds] = useState(String(endpoint?.retryInitialDelaySeconds ?? 30));
+  const [maxDelaySeconds, setMaxDelaySeconds] = useState(String(endpoint?.retryMaxDelaySeconds ?? 3600));
   const [headersText, setHeadersText] = useState("");
   const [body, setBody] = useState("");
   const [pending, setPending] = useState(false);
+  const [scheduleBusyId, setScheduleBusyId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const latest = event.replays[0];
 
@@ -254,6 +286,14 @@ function ReplayPanel({
         targetUrl,
         method: replayMethod,
         includeSensitive,
+        retry: autoRetry
+          ? {
+              maxAttempts: Math.max(2, Number(maxAttempts) || 3),
+              backoffStrategy,
+              initialDelaySeconds: Math.max(5, Number(initialDelaySeconds) || 30),
+              maxDelaySeconds: Math.max(5, Number(maxDelaySeconds) || 3600),
+            }
+          : { maxAttempts: 1 },
       };
       if (editing) {
         payload.headers = parseHeaderLines(headersText);
@@ -269,6 +309,34 @@ function ReplayPanel({
       setError(caught instanceof Error ? caught.message : "Replay failed.");
     } finally {
       setPending(false);
+    }
+  }
+
+  async function stopSchedule(scheduleId: string) {
+    setScheduleBusyId(scheduleId);
+    setError("");
+    try {
+      await api(`/api/endpoints/${endpointId}/schedules/${scheduleId}/stop`, token, { method: "POST" });
+      const fresh = await api<EventDetail>(`/api/endpoints/${endpointId}/events/${event.id}`, token);
+      onReplayed(fresh);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not stop scheduled retries.");
+    } finally {
+      setScheduleBusyId(null);
+    }
+  }
+
+  async function retrySchedule(scheduleId: string) {
+    setScheduleBusyId(scheduleId);
+    setError("");
+    try {
+      await api(`/api/endpoints/${endpointId}/schedules/${scheduleId}/retry`, token, { method: "POST" });
+      const fresh = await api<EventDetail>(`/api/endpoints/${endpointId}/events/${event.id}`, token);
+      onReplayed(fresh);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Manual retry failed.");
+    } finally {
+      setScheduleBusyId(null);
     }
   }
 
@@ -293,7 +361,56 @@ function ReplayPanel({
             <Switch checked={editing} onCheckedChange={startEditing} />
             Edit before sending
           </label>
+          <label className="flex items-center gap-2 text-sm">
+            <Switch checked={autoRetry} onCheckedChange={setAutoRetry} />
+            Auto-retry on failure
+          </label>
         </div>
+        {autoRetry && (
+          <div className="grid gap-2 rounded-lg border bg-background/50 p-3 sm:grid-cols-4">
+            <div className="grid gap-1">
+              <Label className="text-xs">Max attempts</Label>
+              <Input
+                value={maxAttempts}
+                inputMode="numeric"
+                min={2}
+                max={10}
+                onChange={(e) => setMaxAttempts(e.target.value)}
+              />
+            </div>
+            <div className="grid gap-1">
+              <Label className="text-xs">Backoff</Label>
+              <select
+                value={backoffStrategy}
+                onChange={(e) => setBackoffStrategy(e.target.value as BackoffStrategy)}
+                className="h-8 rounded-md border bg-background px-2 text-sm"
+              >
+                <option value="exponential">Exponential</option>
+                <option value="fixed">Fixed</option>
+              </select>
+            </div>
+            <div className="grid gap-1">
+              <Label className="text-xs">Initial delay (s)</Label>
+              <Input
+                value={initialDelaySeconds}
+                inputMode="numeric"
+                min={5}
+                max={3600}
+                onChange={(e) => setInitialDelaySeconds(e.target.value)}
+              />
+            </div>
+            <div className="grid gap-1">
+              <Label className="text-xs">Max delay (s)</Label>
+              <Input
+                value={maxDelaySeconds}
+                inputMode="numeric"
+                min={5}
+                max={86400}
+                onChange={(e) => setMaxDelaySeconds(e.target.value)}
+              />
+            </div>
+          </div>
+        )}
         {editing && (
           <div className="grid gap-3">
             <div className="grid gap-1.5">
@@ -329,6 +446,23 @@ function ReplayPanel({
             {pending ? "Sending…" : "Send replay"}
           </Button>
         </div>
+
+        {event.schedules.length > 0 && (
+          <div className="space-y-2 border-t pt-3">
+            <p className="text-xs font-medium text-muted-foreground">Scheduled retries</p>
+            {event.schedules.map((schedule) => (
+              <ScheduleCard
+                key={schedule.id}
+                schedule={schedule}
+                now={now}
+                busy={scheduleBusyId === schedule.id}
+                onRetry={() => void retrySchedule(schedule.id)}
+                onStop={() => void stopSchedule(schedule.id)}
+              />
+            ))}
+          </div>
+        )}
+
         {latest && <ReplayResult replay={latest} />}
         {event.replays.length > 1 && (
           <div className="space-y-2">
@@ -342,12 +476,85 @@ function ReplayPanel({
   );
 }
 
+function ScheduleCard({
+  schedule,
+  now,
+  busy,
+  onRetry,
+  onStop,
+}: {
+  schedule: ReplayScheduleView;
+  now: number;
+  busy: boolean;
+  onRetry: () => void;
+  onStop: () => void;
+}) {
+  const canStop = schedule.status === "pending" || schedule.status === "running";
+  const canRetry = schedule.status === "pending" || schedule.status === "stopped" || schedule.status === "exhausted";
+  return (
+    <div className="rounded-lg border bg-background p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium capitalize ${scheduleStatusClass(schedule.status)}`}>
+            {schedule.status}
+          </span>
+          <span className="font-mono text-xs">
+            Attempt {schedule.attemptCount} of {schedule.maxAttempts}
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {schedule.backoffStrategy === "fixed"
+              ? `fixed ${schedule.initialDelaySeconds}s`
+              : `exponential ${schedule.initialDelaySeconds}s–${schedule.maxDelaySeconds}s`}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {canRetry && (
+            <Button type="button" variant="outline" size="sm" className="h-7 text-xs" disabled={busy} onClick={onRetry}>
+              {busy ? "Working…" : "Retry now"}
+            </Button>
+          )}
+          {canStop && (
+            <Button type="button" variant="destructive" size="sm" className="h-7 text-xs" disabled={busy} onClick={onStop}>
+              Stop
+            </Button>
+          )}
+        </div>
+      </div>
+      <p className="mt-1.5 truncate font-mono text-xs text-muted-foreground">
+        {schedule.method} {schedule.targetUrl}
+      </p>
+      {schedule.nextRunAt && schedule.status === "pending" && (
+        <p className="mt-1 text-xs text-warn" title={formatAbsolute(schedule.nextRunAt)}>
+          Next attempt {formatRelative(schedule.nextRunAt, now)}
+        </p>
+      )}
+      {schedule.lastError && schedule.status !== "succeeded" && (
+        <p className="mt-1 text-xs text-destructive">{schedule.lastError}</p>
+      )}
+    </div>
+  );
+}
+
+function scheduleStatusClass(status: ReplayScheduleView["status"]): string {
+  if (status === "succeeded") return "bg-good/15 text-good";
+  if (status === "exhausted") return "bg-destructive/15 text-destructive";
+  if (status === "pending" || status === "running") return "bg-warn/15 text-warn";
+  return "bg-muted text-muted-foreground";
+}
+
 function ReplayResult({ replay, compact = false }: { replay: ReplayView; compact?: boolean }) {
   return (
     <div className="rounded-lg bg-background p-3">
-      <p className="font-mono text-xs">
-        {replay.source === "forward" ? forwardLine(replay) : `${replay.method} ${replay.targetUrl}`}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="font-mono text-xs">
+          {replay.source === "forward" ? forwardLine(replay) : `${replay.method} ${replay.targetUrl}`}
+        </p>
+        {replay.source === "scheduled_retry" && (
+          <span className="rounded-full bg-warn/15 px-2 py-0.5 font-mono text-[10px] text-warn">
+            Auto retry #{replay.attemptNumber}
+          </span>
+        )}
+      </div>
       {replay.source !== "forward" && (
         <p className="mt-1 text-xs text-muted-foreground">
           {replay.error

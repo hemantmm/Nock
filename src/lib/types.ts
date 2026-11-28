@@ -53,6 +53,32 @@ export type EventSummary = {
   createdAt: string;
 };
 
+export type BackoffStrategy = "exponential" | "fixed";
+
+export type ReplayScheduleStatus = "pending" | "running" | "succeeded" | "exhausted" | "stopped";
+
+export type ReplayScheduleView = {
+  id: string;
+  endpointId: string;
+  eventId: string;
+  targetUrl: string;
+  method: string;
+  backoffStrategy: BackoffStrategy;
+  initialDelaySeconds: number;
+  maxDelaySeconds: number;
+  maxAttempts: number;
+  attemptCount: number;
+  status: ReplayScheduleStatus;
+  lastReplayId: string | null;
+  lastError: string | null;
+  lastStatus: number | null;
+  nextRunAt: string | null;
+  stoppedAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type ReplayView = {
   id: string;
   targetUrl: string;
@@ -64,7 +90,9 @@ export type ReplayView = {
   responseTruncated: boolean;
   latencyMs: number | null;
   error: string | null;
-  source: "replay" | "forward";
+  source: "replay" | "forward" | "scheduled_retry";
+  scheduleId: string | null;
+  attemptNumber: number;
   createdAt: string;
 };
 
@@ -73,6 +101,7 @@ export type EventDetail = EventSummary & {
   bodyText: string | null;
   bodyBase64: string;
   replays: ReplayView[];
+  schedules: ReplayScheduleView[];
 };
 
 export type EndpointView = {
@@ -91,6 +120,10 @@ export type EndpointView = {
   toleranceSeconds: number;
   retentionDays: number;
   burstThreshold: number;
+  retryMaxAttempts: number;
+  retryBackoffStrategy: BackoffStrategy;
+  retryInitialDelaySeconds: number;
+  retryMaxDelaySeconds: number;
   createdAt: string;
 };
 

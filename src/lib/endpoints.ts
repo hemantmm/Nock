@@ -5,7 +5,7 @@ import { generateId, generateToken, hashToken, timingSafeEqualString } from "./c
 import { prisma } from "./db";
 import { HttpError } from "./http";
 import { decryptSecret, encryptSecret, secretPreview } from "./secrets";
-import type { EndpointView, ProviderId, SigningEncoding } from "./types";
+import type { BackoffStrategy, EndpointView, ProviderId, SigningEncoding } from "./types";
 import { isProvider, isSigningEncoding } from "./providers";
 
 export type EndpointUpdate = {
@@ -21,6 +21,10 @@ export type EndpointUpdate = {
   toleranceSeconds?: number;
   retentionDays?: number;
   burstThreshold?: number;
+  retryMaxAttempts?: number;
+  retryBackoffStrategy?: BackoffStrategy;
+  retryInitialDelaySeconds?: number;
+  retryMaxDelaySeconds?: number;
 };
 
 export async function createEndpoint(name?: string, userId?: string | null): Promise<{ endpoint: Endpoint; token: string }> {
@@ -108,6 +112,10 @@ export async function updateEndpoint(endpoint: Endpoint, update: EndpointUpdate)
   if (update.toleranceSeconds !== undefined) data.toleranceSeconds = update.toleranceSeconds;
   if (update.retentionDays !== undefined) data.retentionDays = update.retentionDays;
   if (update.burstThreshold !== undefined) data.burstThreshold = update.burstThreshold;
+  if (update.retryMaxAttempts !== undefined) data.retryMaxAttempts = update.retryMaxAttempts;
+  if (update.retryBackoffStrategy !== undefined) data.retryBackoffStrategy = update.retryBackoffStrategy;
+  if (update.retryInitialDelaySeconds !== undefined) data.retryInitialDelaySeconds = update.retryInitialDelaySeconds;
+  if (update.retryMaxDelaySeconds !== undefined) data.retryMaxDelaySeconds = update.retryMaxDelaySeconds;
   if (update.signingHeader !== undefined) data.signingHeader = update.signingHeader?.trim() || null;
   if (update.signingEncoding !== undefined) data.signingEncoding = update.signingEncoding;
   if (update.timestampHeader !== undefined) data.timestampHeader = update.timestampHeader?.trim() || null;
@@ -165,6 +173,10 @@ export function presentEndpoint(endpoint: Endpoint, options?: { includeSecret?: 
     toleranceSeconds: endpoint.toleranceSeconds,
     retentionDays: endpoint.retentionDays,
     burstThreshold: endpoint.burstThreshold,
+    retryMaxAttempts: endpoint.retryMaxAttempts,
+    retryBackoffStrategy: endpoint.retryBackoffStrategy === "fixed" ? "fixed" : "exponential",
+    retryInitialDelaySeconds: endpoint.retryInitialDelaySeconds,
+    retryMaxDelaySeconds: endpoint.retryMaxDelaySeconds,
     createdAt: endpoint.createdAt.toISOString(),
     ...(options?.includeSecret ? { signingSecret } : {}),
   };

@@ -23,7 +23,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/client/api";
 import { forgetEndpoint } from "@/lib/client/storage";
-import type { EndpointView, ProviderId, SigningEncoding } from "@/lib/types";
+import type { BackoffStrategy, EndpointView, ProviderId, SigningEncoding } from "@/lib/types";
 
 export function SettingsDialog({
   open,
@@ -53,6 +53,10 @@ export function SettingsDialog({
   const [tolerance, setTolerance] = useState(String(endpoint.toleranceSeconds));
   const [retention, setRetention] = useState(String(endpoint.retentionDays));
   const [burstThreshold, setBurstThreshold] = useState(String(endpoint.burstThreshold));
+  const [retryMaxAttempts, setRetryMaxAttempts] = useState(String(endpoint.retryMaxAttempts));
+  const [retryBackoffStrategy, setRetryBackoffStrategy] = useState<BackoffStrategy>(endpoint.retryBackoffStrategy);
+  const [retryInitialDelaySeconds, setRetryInitialDelaySeconds] = useState(String(endpoint.retryInitialDelaySeconds));
+  const [retryMaxDelaySeconds, setRetryMaxDelaySeconds] = useState(String(endpoint.retryMaxDelaySeconds));
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -71,6 +75,10 @@ export function SettingsDialog({
     setTolerance(String(endpoint.toleranceSeconds));
     setRetention(String(endpoint.retentionDays));
     setBurstThreshold(String(endpoint.burstThreshold));
+    setRetryMaxAttempts(String(endpoint.retryMaxAttempts));
+    setRetryBackoffStrategy(endpoint.retryBackoffStrategy);
+    setRetryInitialDelaySeconds(String(endpoint.retryInitialDelaySeconds));
+    setRetryMaxDelaySeconds(String(endpoint.retryMaxDelaySeconds));
     setError("");
   }, [open, endpoint]);
 
@@ -90,6 +98,10 @@ export function SettingsDialog({
         toleranceSeconds: Number(tolerance),
         retentionDays: Number(retention),
         burstThreshold: Number(burstThreshold),
+        retryMaxAttempts: Number(retryMaxAttempts),
+        retryBackoffStrategy,
+        retryInitialDelaySeconds: Number(retryInitialDelaySeconds),
+        retryMaxDelaySeconds: Number(retryMaxDelaySeconds),
       };
       if (clearSecret) payload.signingSecret = null;
       else if (secret.trim()) payload.signingSecret = secret;
@@ -178,6 +190,31 @@ export function SettingsDialog({
           <Field label="Traffic alert threshold (requests per 60 seconds; 0 disables)">
             <Input value={burstThreshold} inputMode="numeric" min={0} max={100000} onChange={(e) => setBurstThreshold(e.target.value)} />
           </Field>
+          <div className="grid gap-2 rounded-lg border bg-background/40 p-3">
+            <p className="text-xs font-medium">Default replay retry policy</p>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Max attempts (1 = off)">
+                <Input value={retryMaxAttempts} inputMode="numeric" min={1} max={10} onChange={(e) => setRetryMaxAttempts(e.target.value)} />
+              </Field>
+              <Field label="Backoff strategy">
+                <Select value={retryBackoffStrategy} onValueChange={(value) => setRetryBackoffStrategy((value as BackoffStrategy) ?? "exponential")}>
+                  <SelectTrigger className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="exponential">Exponential</SelectItem>
+                    <SelectItem value="fixed">Fixed</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="Initial delay (s)">
+                <Input value={retryInitialDelaySeconds} inputMode="numeric" min={5} max={3600} onChange={(e) => setRetryInitialDelaySeconds(e.target.value)} />
+              </Field>
+              <Field label="Max delay (s)">
+                <Input value={retryMaxDelaySeconds} inputMode="numeric" min={5} max={86400} onChange={(e) => setRetryMaxDelaySeconds(e.target.value)} />
+              </Field>
+            </div>
+          </div>
           <Field label="Response content type">
             <Input value={contentType} onChange={(e) => setContentType(e.target.value)} />
           </Field>
