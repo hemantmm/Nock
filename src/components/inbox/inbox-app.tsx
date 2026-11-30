@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Bell, Radio, Settings } from "lucide-react";
+import { ArrowLeft, Bell, Radio, RotateCw, Settings } from "lucide-react";
 import { Mark } from "@/components/brand";
 import { CopyButton } from "@/components/copy-button";
 import { EventDetail } from "@/components/inbox/event-detail";
@@ -33,7 +33,12 @@ import { toCurl } from "@/lib/curl";
 import { parseHeaderLines } from "@/lib/headers";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import type { LiveMessage } from "@/lib/live";
-import type { EndpointView, EventDetail as EventDetailType, EventSummary } from "@/lib/types";
+import type {
+  EndpointView,
+  EventDetail as EventDetailType,
+  EventSummary,
+  ReplayScheduleView,
+} from "@/lib/types";
 
 const METHODS = ["ALL", "POST", "GET", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
 const RANGES = [
@@ -64,7 +69,9 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
   const [reveal, setReveal] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [schedulesOpen, setSchedulesOpen] = useState(false);
   const [alertCount, setAlertCount] = useState(0);
+  const [activeScheduleCount, setActiveScheduleCount] = useState(0);
   const [composerOpen, setComposerOpen] = useState(false);
   const [requestMethod, setRequestMethod] = useState("POST");
   const [requestPath, setRequestPath] = useState("");
@@ -191,6 +198,18 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
     };
   }, [endpointId, loadList, token, session]);
 
+  const refreshScheduleCount = useCallback(async (activeToken: string | null) => {
+    try {
+      const data = await api<{ schedules: ReplayScheduleView[] }>(
+        `/api/endpoints/${endpointId}/schedules?status=active`,
+        activeToken,
+      );
+      setActiveScheduleCount(data.schedules.length);
+    } catch {
+      // Schedules should not interrupt the request inbox if this refresh fails.
+    }
+  }, [endpointId]);
+
   useEffect(() => {
     if (!token && !session) return;
     let stopped = false;
@@ -201,6 +220,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
       } catch {
         // Alerts should not interrupt the request inbox if this refresh fails.
       }
+      if (!stopped) void refreshScheduleCount(token);
     };
     void refresh();
     const timer = window.setInterval(() => void refresh(), 20_000);
@@ -208,7 +228,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
       stopped = true;
       window.clearInterval(timer);
     };
-  }, [endpointId, token, session]);
+  }, [endpointId, refreshScheduleCount, token, session]);
 
   useEffect(() => {
     if ((!token && !session) || !selectedId) {
@@ -282,6 +302,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
       }
       if (message.type === "refresh") {
         void loadList(token);
+        void refreshScheduleCount(token);
         if (selectedRef.current) {
           void api<EventDetailType>(`/api/endpoints/${endpointId}/events/${selectedRef.current}`, token)
             .then(setDetail)
@@ -302,7 +323,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
       controller?.abort();
       setLive(false);
     };
-  }, [endpointId, loadList, token, session]);
+  }, [endpointId, loadList, refreshScheduleCount, token, session]);
 
   useEffect(() => {
     if (!token && !session) return;
@@ -427,6 +448,22 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
           Reveal secrets
         </label>
         {hookUrl && <CopyButton value={hookUrl} label="Copy URL" />}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="relative"
+          onClick={() => setSchedulesOpen(true)}
+          aria-label={activeScheduleCount ? `Scheduled retries, ${activeScheduleCount} active` : "Scheduled retries"}
+        >
+          <RotateCw className={activeScheduleCount > 0 ? "text-warn" : undefined} />
+          <span className="hidden sm:inline">Retries</span>
+          {activeScheduleCount > 0 && (
+            <span className="rounded-full bg-warn px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-primary-foreground">
+              {activeScheduleCount}
+            </span>
+          )}
+        </Button>
         <Button type="button" variant="outline" size="icon" className="relative" onClick={() => setAlertsOpen(true)} aria-label={alertCount ? `Alerts, ${alertCount} unread` : "Alerts"}>
           <Bell />
           {alertCount > 0 && <span className="absolute -right-1 -top-1 flex min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] leading-4 text-destructive-foreground">{alertCount > 99 ? "99+" : alertCount}</span>}
@@ -594,7 +631,10 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
               event={detail}
               reveal={reveal}
               now={now}
-              onReplayed={setDetail}
+              onReplayed={(updated) => {
+                setDetail(updated);
+                void refreshScheduleCount(token);
+              }}
             />
           )}
         </section>
@@ -630,6 +670,28 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
           endpointId={endpointId}
           token={token}
           onUnreadCount={setAlertCount}
+          onSelectEvent={(eventId) => {
+            setFollow(false);
+            setSelectedId(eventId);
+          }}
+        />
+      )}
+
+      {endpoint && (token || session) && (
+        <SchedulesDialog
+          open={schedulesOpen}
+          onOpenChange={setSchedulesOpen}
+          endpointId={endpointId}
+          token={token}
+          now={now}
+          onChanged={() => {
+            void refreshScheduleCount(token);
+            if (selectedId) {
+              void api<EventDetailType>(`/api/endpoints/${endpointId}/events/${selectedId}`, token)
+                .then(setDetail)
+                .catch(() => undefined);
+            }
+          }}
           onSelectEvent={(eventId) => {
             setFollow(false);
             setSelectedId(eventId);
@@ -682,6 +744,148 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+function SchedulesDialog({
+  open,
+  onOpenChange,
+  endpointId,
+  token,
+  now,
+  onChanged,
+  onSelectEvent,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  endpointId: string;
+  token: string | null;
+  now: number;
+  onChanged: () => void;
+  onSelectEvent: (eventId: string) => void;
+}) {
+  const [schedules, setSchedules] = useState<ReplayScheduleView[]>([]);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+
+  const load = useCallback(async () => {
+    try {
+      const data = await api<{ schedules: ReplayScheduleView[] }>(`/api/endpoints/${endpointId}/schedules`, token);
+      setSchedules(data.schedules);
+      setError("");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not load scheduled retries.");
+    }
+  }, [endpointId, token]);
+
+  useEffect(() => {
+    if (!open) return;
+    void load();
+  }, [open, load]);
+
+  async function act(scheduleId: string, action: "retry" | "stop") {
+    setBusyId(scheduleId);
+    setError("");
+    try {
+      await api(`/api/endpoints/${endpointId}/schedules/${scheduleId}/${action}`, token, { method: "POST" });
+      await load();
+      onChanged();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Action failed.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[85dvh] overflow-auto sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Scheduled retries</DialogTitle>
+          <DialogDescription>
+            Automatic retry jobs for failed replays on this endpoint. You can run an immediate manual retry or stop pending schedules.
+          </DialogDescription>
+        </DialogHeader>
+        {error && <p className="text-sm text-destructive">{error}</p>}
+        {schedules.length === 0 ? (
+          <p className="py-6 text-center text-sm text-muted-foreground">No scheduled retries yet.</p>
+        ) : (
+          <ul className="divide-y rounded-xl border">
+            {schedules.map((schedule) => {
+              const canStop = schedule.status === "pending" || schedule.status === "running";
+              const canRetry =
+                schedule.status === "pending" || schedule.status === "stopped" || schedule.status === "exhausted";
+              return (
+                <li key={schedule.id} className="space-y-1.5 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="rounded-full bg-muted px-2 py-0.5 font-medium capitalize">{schedule.status}</span>
+                      <span className="font-mono">
+                        {schedule.attemptCount} / {schedule.maxAttempts} attempts
+                      </span>
+                      <span className="text-muted-foreground">
+                        {schedule.backoffStrategy === "fixed"
+                          ? `fixed ${schedule.initialDelaySeconds}s`
+                          : `exponential ${schedule.initialDelaySeconds}s–${schedule.maxDelaySeconds}s`}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs"
+                        onClick={() => {
+                          onSelectEvent(schedule.eventId);
+                          onOpenChange(false);
+                        }}
+                      >
+                        View request
+                      </Button>
+                      {canRetry && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 text-xs"
+                          disabled={busyId === schedule.id}
+                          onClick={() => void act(schedule.id, "retry")}
+                        >
+                          Retry now
+                        </Button>
+                      )}
+                      {canStop && (
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="sm"
+                          className="h-7 text-xs"
+                          disabled={busyId === schedule.id}
+                          onClick={() => void act(schedule.id, "stop")}
+                        >
+                          Stop
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  <p className="truncate font-mono text-xs text-muted-foreground">
+                    {schedule.method} {schedule.targetUrl}
+                  </p>
+                  {schedule.nextRunAt && schedule.status === "pending" && (
+                    <p className="text-xs text-warn" title={formatAbsolute(schedule.nextRunAt)}>
+                      Next attempt {formatRelative(schedule.nextRunAt, now)}
+                    </p>
+                  )}
+                  {schedule.lastError && schedule.status !== "succeeded" && (
+                    <p className="text-xs text-destructive">{schedule.lastError}</p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }
 

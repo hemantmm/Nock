@@ -270,6 +270,22 @@ function ReplayPanel({
 
   useEffect(() => setReplayMethod(event.method), [event.id, event.method]);
 
+  const defaultMaxAttempts = endpoint?.retryMaxAttempts;
+  const defaultBackoff = endpoint?.retryBackoffStrategy;
+  const defaultInitialDelay = endpoint?.retryInitialDelaySeconds;
+  const defaultMaxDelay = endpoint?.retryMaxDelaySeconds;
+
+  useEffect(() => {
+    if (defaultMaxAttempts === undefined || !defaultBackoff || defaultInitialDelay === undefined || defaultMaxDelay === undefined) {
+      return;
+    }
+    setAutoRetry(defaultMaxAttempts > 1);
+    setMaxAttempts(String(defaultMaxAttempts > 1 ? defaultMaxAttempts : 3));
+    setBackoffStrategy(defaultBackoff);
+    setInitialDelaySeconds(String(defaultInitialDelay));
+    setMaxDelaySeconds(String(defaultMaxDelay));
+  }, [defaultMaxAttempts, defaultBackoff, defaultInitialDelay, defaultMaxDelay]);
+
   function startEditing(on: boolean) {
     setEditing(on);
     if (on) {
