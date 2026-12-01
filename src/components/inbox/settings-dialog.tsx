@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { CopyButton } from "@/components/copy-button";
+import { TransferEndpointDialog } from "@/components/transfer-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -22,7 +23,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/client/api";
-import { forgetEndpoint } from "@/lib/client/storage";
+import { forgetEndpoint, saveEndpoint } from "@/lib/client/storage";
 import type { BackoffStrategy, EndpointView, ProviderId, SigningEncoding } from "@/lib/types";
 
 export function SettingsDialog({
@@ -53,13 +54,22 @@ export function SettingsDialog({
   const [tolerance, setTolerance] = useState(String(endpoint.toleranceSeconds));
   const [retention, setRetention] = useState(String(endpoint.retentionDays));
   const [burstThreshold, setBurstThreshold] = useState(String(endpoint.burstThreshold));
+  const [alertWebhookUrl, setAlertWebhookUrl] = useState(endpoint.alertWebhookUrl ?? "");
+  const [alertWebhookSecret, setAlertWebhookSecret] = useState("");
   const [retryMaxAttempts, setRetryMaxAttempts] = useState(String(endpoint.retryMaxAttempts));
   const [retryBackoffStrategy, setRetryBackoffStrategy] = useState<BackoffStrategy>(endpoint.retryBackoffStrategy);
   const [retryInitialDelaySeconds, setRetryInitialDelaySeconds] = useState(String(endpoint.retryInitialDelaySeconds));
   const [retryMaxDelaySeconds, setRetryMaxDelaySeconds] = useState(String(endpoint.retryMaxDelaySeconds));
   const [error, setError] = useState("");
+  const [testMessage, setTestMessage] = useState("");
   const [pending, setPending] = useState(false);
+  const [testingAlert, setTestingAlert] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [transferOpen, setTransferOpen] = useState(false);
+
+  const canManage = endpoint.role === "owner" || endpoint.role === "admin";
+  const canOperate = canManage || endpoint.role === "member";
+  const isOwner = endpoint.role === "owner";
 
   useEffect(() => {
     if (!open) return;
@@ -75,14 +85,17 @@ export function SettingsDialog({
     setTolerance(String(endpoint.toleranceSeconds));
     setRetention(String(endpoint.retentionDays));
     setBurstThreshold(String(endpoint.burstThreshold));
+    setAlertWebhookUrl(endpoint.alertWebhookUrl ?? "");
+    setAlertWebhookSecret("");
     setRetryMaxAttempts(String(endpoint.retryMaxAttempts));
     setRetryBackoffStrategy(endpoint.retryBackoffStrategy);
     setRetryInitialDelaySeconds(String(endpoint.retryInitialDelaySeconds));
     setRetryMaxDelaySeconds(String(endpoint.retryMaxDelaySeconds));
     setError("");
+    setTestMessage("");
   }, [open, endpoint]);
 
-  async function save(clearSecret = false) {
+  async function save(clearSecret = false, clearAlertSecret = false) {
     setPending(true);
     setError("");
     try {
@@ -98,6 +111,7 @@ export function SettingsDialog({
         toleranceSeconds: Number(tolerance),
         retentionDays: Number(retention),
         burstThreshold: Number(burstThreshold),
+        alertWebhookUrl: alertWebhookUrl.trim() || null,
         retryMaxAttempts: Number(retryMaxAttempts),
         retryBackoffStrategy,
         retryInitialDelaySeconds: Number(retryInitialDelaySeconds),
@@ -105,6 +119,8 @@ export function SettingsDialog({
       };
       if (clearSecret) payload.signingSecret = null;
       else if (secret.trim()) payload.signingSecret = secret;
+      if (clearAlertSecret) payload.alertWebhookSecret = null;
+      else if (alertWebhookSecret.trim()) payload.alertWebhookSecret = alertWebhookSecret;
       const saved = await api<EndpointView>(`/api/endpoints/${endpointId}`, token, {
         method: "PATCH",
         body: JSON.stringify(payload),
@@ -115,6 +131,41 @@ export function SettingsDialog({
       setError(caught instanceof Error ? caught.message : "Could not save settings.");
     } finally {
       setPending(false);
+    }
+  }
+
+  async function sendTestAlert() {
+    setTestingAlert(true);
+    setError("");
+    setTestMessage("");
+    try {
+      const res = await api<{
+        webhookDelivery: {
+          delivered: boolean;
+          status: number | null;
+          latencyMs: number;
+          error: string | null;
+        } | null;
+      }>(`/api/endpoints/${endpointId}/alerts/test`, token, {
+        method: "POST",
+        body: JSON.stringify({
+          ...(alertWebhookUrl.trim() ? { webhookUrl: alertWebhookUrl.trim() } : {}),
+          ...(alertWebhookSecret.trim() ? { webhookSecret: alertWebhookSecret } : {}),
+        }),
+      });
+      if (!res.webhookDelivery) {
+        setTestMessage("Created an in-app test alert.");
+      } else if (res.webhookDelivery.delivered) {
+        setTestMessage(
+          `Test alert delivered (${res.webhookDelivery.status} in ${res.webhookDelivery.latencyMs}ms).`,
+        );
+      } else {
+        setError(`Test alert delivery failed: ${res.webhookDelivery.error ?? "Unknown error"}`);
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not send test alert.");
+    } finally {
+      setTestingAlert(false);
     }
   }
 
@@ -159,158 +210,322 @@ export function SettingsDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85dvh] overflow-auto sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Endpoint settings</DialogTitle>
-          <DialogDescription>
-            The response below is what HookTrace returns to the sender. The signing secret is encrypted at rest and
-            used only to check captured requests.
-          </DialogDescription>
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="max-h-[85dvh] overflow-auto sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Endpoint settings</DialogTitle>
+            <DialogDescription>
+              The response below is what HookTrace returns to the sender. Signing and alert secrets are encrypted at
+              rest.
+            </DialogDescription>
           </DialogHeader>
+          {endpoint.workspaceName && (
+            <div className="rounded-lg border bg-background px-3 py-2 text-xs text-muted-foreground">
+              Workspace: <span className="font-medium text-foreground">{endpoint.workspaceName}</span> · Role:{" "}
+              <span className="font-medium text-foreground capitalize">{endpoint.role}</span>
+            </div>
+          )}
           {token && (
-          <div className="rounded-lg border bg-background px-3 py-2">
-            <p className="text-xs text-muted-foreground">Owner token for this endpoint</p>
-            <p className="mt-1 font-mono text-xs break-all">{token}</p>
-            <CopyButton className="mt-2" value={token} label="Copy token" />
-          </div>
+            <div className="rounded-lg border bg-background px-3 py-2">
+              <p className="text-xs text-muted-foreground">Owner token for this endpoint</p>
+              <p className="mt-1 font-mono text-xs break-all">{token}</p>
+              <CopyButton className="mt-2" value={token} label="Copy token" />
+            </div>
           )}
           <div className="grid gap-3">
-          <Field label="Name">
-            <Input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
-          </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Response status">
-              <Input value={status} inputMode="numeric" onChange={(e) => setStatus(e.target.value)} />
+            <Field label="Name">
+              <Input value={name} maxLength={80} disabled={!canManage} onChange={(e) => setName(e.target.value)} />
             </Field>
-            <Field label="Keep events (days)">
-              <Input value={retention} inputMode="numeric" onChange={(e) => setRetention(e.target.value)} />
-            </Field>
-          </div>
-          <Field label="Traffic alert threshold (requests per 60 seconds; 0 disables)">
-            <Input value={burstThreshold} inputMode="numeric" min={0} max={100000} onChange={(e) => setBurstThreshold(e.target.value)} />
-          </Field>
-          <div className="grid gap-2 rounded-lg border bg-background/40 p-3">
-            <p className="text-xs font-medium">Default replay retry policy</p>
-            <div className="grid grid-cols-2 gap-2">
-              <Field label="Max attempts (1 = off)">
-                <Input value={retryMaxAttempts} inputMode="numeric" min={1} max={10} onChange={(e) => setRetryMaxAttempts(e.target.value)} />
-              </Field>
-              <Field label="Backoff strategy">
-                <Select value={retryBackoffStrategy} onValueChange={(value) => setRetryBackoffStrategy((value as BackoffStrategy) ?? "exponential")}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="exponential">Exponential</SelectItem>
-                    <SelectItem value="fixed">Fixed</SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Field label="Initial delay (s)">
-                <Input value={retryInitialDelaySeconds} inputMode="numeric" min={5} max={3600} onChange={(e) => setRetryInitialDelaySeconds(e.target.value)} />
-              </Field>
-              <Field label="Max delay (s)">
-                <Input value={retryMaxDelaySeconds} inputMode="numeric" min={5} max={86400} onChange={(e) => setRetryMaxDelaySeconds(e.target.value)} />
-              </Field>
-            </div>
-          </div>
-          <Field label="Response content type">
-            <Input value={contentType} onChange={(e) => setContentType(e.target.value)} />
-          </Field>
-          <Field label="Response body">
-            <Textarea value={responseBody} onChange={(e) => setResponseBody(e.target.value)} className="font-mono text-xs" />
-          </Field>
-          <Field label="Signature provider">
-            <Select value={provider} onValueChange={(value) => setProvider(value ?? "none")}>
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">None</SelectItem>
-                <SelectItem value="stripe">Stripe</SelectItem>
-                <SelectItem value="github">GitHub</SelectItem>
-                <SelectItem value="razorpay">Razorpay</SelectItem>
-                <SelectItem value="shopify">Shopify</SelectItem>
-                <SelectItem value="slack">Slack</SelectItem>
-                <SelectItem value="svix">Svix / Standard Webhooks</SelectItem>
-                <SelectItem value="hmac_sha256">Generic HMAC-SHA256</SelectItem>
-              </SelectContent>
-            </Select>
-          </Field>
-          {provider !== "none" && (
-            <Field label={endpoint.hasSigningSecret ? `Signing secret (${endpoint.signingSecretPreview})` : "Signing secret"}>
-              <Input
-                type="password"
-                value={secret}
-                autoComplete="new-password"
-                placeholder={endpoint.hasSigningSecret ? "Leave blank to keep the saved secret" : provider === "svix" ? "whsec_…" : "Webhook signing secret"}
-                onChange={(e) => setSecret(e.target.value)}
-              />
-            </Field>
-          )}
-          {["stripe", "slack", "svix"].includes(provider) && (
-            <Field label="Tolerance (seconds)">
-              <Input value={tolerance} inputMode="numeric" onChange={(e) => setTolerance(e.target.value)} />
-            </Field>
-          )}
-          {provider === "hmac_sha256" && (
-            <>
-              <Field label="Signature header">
-                <Input value={headerName} onChange={(e) => setHeaderName(e.target.value)} />
-              </Field>
-              <Field label="Encoding">
-                <Select value={encoding} onValueChange={(value) => setEncoding((value as SigningEncoding) ?? "hex")}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="hex">Bare hex</SelectItem>
-                    <SelectItem value="prefixed_hex">sha256=hex</SelectItem>
-                    <SelectItem value="base64">Base64</SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Field label="Timestamp header (optional)">
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Response status">
                 <Input
-                  value={timestampHeader}
-                  placeholder="Blank signs the raw body"
-                  onChange={(e) => setTimestampHeader(e.target.value)}
+                  value={status}
+                  inputMode="numeric"
+                  disabled={!canManage}
+                  onChange={(e) => setStatus(e.target.value)}
                 />
               </Field>
-              <Field label="Tolerance (seconds)">
-                <Input value={tolerance} inputMode="numeric" onChange={(e) => setTolerance(e.target.value)} />
+              <Field label="Keep events (days)">
+                <Input
+                  value={retention}
+                  inputMode="numeric"
+                  disabled={!canManage}
+                  onChange={(e) => setRetention(e.target.value)}
+                />
               </Field>
-            </>
-          )}
-          {error && <p className="text-sm text-destructive">{error}</p>}
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={pending} onClick={() => void save(false)}>
-              {pending ? "Saving…" : "Save"}
-            </Button>
-            {endpoint.hasSigningSecret && (
-              <Button type="button" variant="outline" disabled={pending} onClick={() => void save(true)}>
-                Remove secret
-              </Button>
+            </div>
+            <Field label="Traffic alert threshold (requests per 60 seconds; 0 disables)">
+              <Input
+                value={burstThreshold}
+                inputMode="numeric"
+                min={0}
+                max={100000}
+                disabled={!canManage}
+                onChange={(e) => setBurstThreshold(e.target.value)}
+              />
+            </Field>
+
+            <div className="grid gap-2 rounded-lg border bg-background/40 p-3">
+              <p className="text-xs font-medium">Outbound alert webhook (optional)</p>
+              <Field label="Alert webhook URL">
+                <Input
+                  value={alertWebhookUrl}
+                  placeholder="https://example.com/hooktrace-alerts"
+                  disabled={!canManage}
+                  onChange={(e) => setAlertWebhookUrl(e.target.value)}
+                />
+              </Field>
+              <Field
+                label={
+                  endpoint.hasAlertWebhookSecret
+                    ? `Alert signing secret (${endpoint.alertWebhookSecretPreview})`
+                    : "Alert signing secret (optional)"
+                }
+              >
+                <Input
+                  type="password"
+                  value={alertWebhookSecret}
+                  autoComplete="new-password"
+                  disabled={!canManage}
+                  placeholder={
+                    endpoint.hasAlertWebhookSecret
+                      ? "Leave blank to keep the saved secret"
+                      : "Signs X-HookTrace-Signature"
+                  }
+                  onChange={(e) => setAlertWebhookSecret(e.target.value)}
+                />
+              </Field>
+              <div className="flex flex-wrap gap-2">
+                {canOperate && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={testingAlert}
+                    onClick={() => void sendTestAlert()}
+                  >
+                    {testingAlert ? "Testing…" : "Send test alert"}
+                  </Button>
+                )}
+                {canManage && endpoint.hasAlertWebhookSecret && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={pending}
+                    onClick={() => void save(false, true)}
+                  >
+                    Remove alert secret
+                  </Button>
+                )}
+              </div>
+              {testMessage && <p className="text-xs text-good">{testMessage}</p>}
+            </div>
+
+            <div className="grid gap-2 rounded-lg border bg-background/40 p-3">
+              <p className="text-xs font-medium">Default replay retry policy</p>
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="Max attempts (1 = off)">
+                  <Input
+                    value={retryMaxAttempts}
+                    inputMode="numeric"
+                    min={1}
+                    max={10}
+                    disabled={!canManage}
+                    onChange={(e) => setRetryMaxAttempts(e.target.value)}
+                  />
+                </Field>
+                <Field label="Backoff strategy">
+                  <Select
+                    value={retryBackoffStrategy}
+                    disabled={!canManage}
+                    onValueChange={(value) => setRetryBackoffStrategy((value as BackoffStrategy) ?? "exponential")}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="exponential">Exponential</SelectItem>
+                      <SelectItem value="fixed">Fixed</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field label="Initial delay (s)">
+                  <Input
+                    value={retryInitialDelaySeconds}
+                    inputMode="numeric"
+                    min={5}
+                    max={3600}
+                    disabled={!canManage}
+                    onChange={(e) => setRetryInitialDelaySeconds(e.target.value)}
+                  />
+                </Field>
+                <Field label="Max delay (s)">
+                  <Input
+                    value={retryMaxDelaySeconds}
+                    inputMode="numeric"
+                    min={5}
+                    max={86400}
+                    disabled={!canManage}
+                    onChange={(e) => setRetryMaxDelaySeconds(e.target.value)}
+                  />
+                </Field>
+              </div>
+            </div>
+            <Field label="Response content type">
+              <Input value={contentType} disabled={!canManage} onChange={(e) => setContentType(e.target.value)} />
+            </Field>
+            <Field label="Response body">
+              <Textarea
+                value={responseBody}
+                disabled={!canManage}
+                onChange={(e) => setResponseBody(e.target.value)}
+                className="font-mono text-xs"
+              />
+            </Field>
+            <Field label="Signature provider">
+              <Select
+                value={provider}
+                disabled={!canManage}
+                onValueChange={(value) => setProvider(value ?? "none")}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">None</SelectItem>
+                  <SelectItem value="stripe">Stripe</SelectItem>
+                  <SelectItem value="github">GitHub</SelectItem>
+                  <SelectItem value="razorpay">Razorpay</SelectItem>
+                  <SelectItem value="shopify">Shopify</SelectItem>
+                  <SelectItem value="slack">Slack</SelectItem>
+                  <SelectItem value="svix">Svix / Standard Webhooks</SelectItem>
+                  <SelectItem value="hmac_sha256">Generic HMAC-SHA256</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+            {provider !== "none" && (
+              <Field
+                label={endpoint.hasSigningSecret ? `Signing secret (${endpoint.signingSecretPreview})` : "Signing secret"}
+              >
+                <Input
+                  type="password"
+                  value={secret}
+                  autoComplete="new-password"
+                  disabled={!canManage}
+                  placeholder={
+                    endpoint.hasSigningSecret
+                      ? "Leave blank to keep the saved secret"
+                      : provider === "svix"
+                        ? "whsec_…"
+                        : "Webhook signing secret"
+                  }
+                  onChange={(e) => setSecret(e.target.value)}
+                />
+              </Field>
             )}
+            {["stripe", "slack", "svix"].includes(provider) && (
+              <Field label="Tolerance (seconds)">
+                <Input
+                  value={tolerance}
+                  inputMode="numeric"
+                  disabled={!canManage}
+                  onChange={(e) => setTolerance(e.target.value)}
+                />
+              </Field>
+            )}
+            {provider === "hmac_sha256" && (
+              <>
+                <Field label="Signature header">
+                  <Input value={headerName} disabled={!canManage} onChange={(e) => setHeaderName(e.target.value)} />
+                </Field>
+                <Field label="Encoding">
+                  <Select
+                    value={encoding}
+                    disabled={!canManage}
+                    onValueChange={(value) => setEncoding((value as SigningEncoding) ?? "hex")}
+                  >
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="hex">Bare hex</SelectItem>
+                      <SelectItem value="prefixed_hex">sha256=hex</SelectItem>
+                      <SelectItem value="base64">Base64</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field label="Timestamp header (optional)">
+                  <Input
+                    value={timestampHeader}
+                    disabled={!canManage}
+                    placeholder="Blank signs the raw body"
+                    onChange={(e) => setTimestampHeader(e.target.value)}
+                  />
+                </Field>
+                <Field label="Tolerance (seconds)">
+                  <Input
+                    value={tolerance}
+                    inputMode="numeric"
+                    disabled={!canManage}
+                    onChange={(e) => setTolerance(e.target.value)}
+                  />
+                </Field>
+              </>
+            )}
+            {error && <p className="text-sm text-destructive">{error}</p>}
+            {canManage && (
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" disabled={pending} onClick={() => void save(false)}>
+                  {pending ? "Saving…" : "Save"}
+                </Button>
+                {endpoint.hasSigningSecret && (
+                  <Button type="button" variant="outline" disabled={pending} onClick={() => void save(true)}>
+                    Remove secret
+                  </Button>
+                )}
+              </div>
+            )}
+            <div className="mt-2 flex flex-wrap gap-2 border-t pt-3">
+              <Button type="button" variant="outline" disabled={exporting} onClick={() => void exportEvents("json")}>
+                {exporting ? "Exporting…" : "Export JSON"}
+              </Button>
+              <Button type="button" variant="outline" disabled={exporting} onClick={() => void exportEvents("csv")}>
+                Export CSV
+              </Button>
+              {canManage && (
+                <Button type="button" variant="outline" onClick={() => void clearHistory()}>
+                  Clear captured requests
+                </Button>
+              )}
+              {isOwner && (
+                <>
+                  <Button type="button" variant="outline" onClick={() => setTransferOpen(true)}>
+                    Transfer ownership
+                  </Button>
+                  <Button type="button" variant="destructive" onClick={() => void destroy()}>
+                    Delete endpoint
+                  </Button>
+                </>
+              )}
+            </div>
           </div>
-          <div className="mt-2 flex flex-wrap gap-2 border-t pt-3">
-            <Button type="button" variant="outline" disabled={exporting} onClick={() => void exportEvents("json")}>
-              {exporting ? "Exporting…" : "Export JSON"}
-            </Button>
-            <Button type="button" variant="outline" disabled={exporting} onClick={() => void exportEvents("csv")}>
-              Export CSV
-            </Button>
-            <Button type="button" variant="outline" onClick={() => void clearHistory()}>
-              Clear captured requests
-            </Button>
-            <Button type="button" variant="destructive" onClick={() => void destroy()}>
-              Delete endpoint
-            </Button>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
+        </DialogContent>
+      </Dialog>
+
+      <TransferEndpointDialog
+        open={transferOpen}
+        onOpenChange={setTransferOpen}
+        endpoint={endpoint}
+        token={token}
+        onTransferred={(updated, nextToken) => {
+          if (nextToken) saveEndpoint({ id: updated.id, token: nextToken, name: updated.name, createdAt: updated.createdAt });
+          onSaved(updated);
+          onOpenChange(false);
+        }}
+      />
+    </>
   );
 }
 

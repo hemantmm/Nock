@@ -215,8 +215,11 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
     let stopped = false;
     const refresh = async () => {
       try {
-        const result = await api<{ unreadCount: number }>(`/api/endpoints/${endpointId}/alerts`, token);
-        if (!stopped) setAlertCount(result.unreadCount);
+        const result = await api<{ unreadCount: number; unacknowledgedCount?: number }>(
+          `/api/endpoints/${endpointId}/alerts`,
+          token,
+        );
+        if (!stopped) setAlertCount(result.unacknowledgedCount ?? result.unreadCount);
       } catch {
         // Alerts should not interrupt the request inbox if this refresh fails.
       }
@@ -436,7 +439,14 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
           <span className="hidden font-display text-lg sm:inline">HookTrace</span>
         </Link>
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium">{endpoint?.name || "Inbox"}</p>
+          <div className="flex items-center gap-2">
+            <p className="truncate text-sm font-medium">{endpoint?.name || "Inbox"}</p>
+            {endpoint?.workspaceName && (
+              <span className="hidden rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground sm:inline">
+                {endpoint.workspaceName} · <span className="capitalize">{endpoint.role}</span>
+              </span>
+            )}
+          </div>
           {hookUrl && <p className="truncate font-mono text-[11px] text-muted-foreground">{hookUrl}</p>}
         </div>
         <span className={`hidden items-center gap-1.5 font-mono text-xs sm:flex ${live ? "text-good" : "text-warn"}`}>
@@ -669,6 +679,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
           onOpenChange={setAlertsOpen}
           endpointId={endpointId}
           token={token}
+          canOperate={endpoint.role !== "viewer"}
           onUnreadCount={setAlertCount}
           onSelectEvent={(eventId) => {
             setFollow(false);

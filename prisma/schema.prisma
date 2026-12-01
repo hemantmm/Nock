@@ -8,16 +8,65 @@ datasource db {
 }
 
 model User {
-  id           String     @id
-  email        String     @unique
-  name         String?
-  passwordHash String?
-  githubId     String?    @unique
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
-  endpoints    Endpoint[]
-  sessions     Session[]
-  apiTokens    ApiToken[]
+  id                 String            @id
+  email              String            @unique
+  name               String?
+  passwordHash       String?
+  githubId           String?           @unique
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  endpoints          Endpoint[]
+  sessions           Session[]
+  apiTokens          ApiToken[]
+  workspaceMembers   WorkspaceMember[]
+  sentInvites        WorkspaceInvite[] @relation("InvitedBy")
+  acceptedInvites    WorkspaceInvite[] @relation("AcceptedBy")
+  acknowledgedAlerts Alert[]           @relation("AcknowledgedAlerts")
+}
+
+model Workspace {
+  id        String            @id
+  name      String
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+  members   WorkspaceMember[]
+  invites   WorkspaceInvite[]
+  endpoints Endpoint[]
+}
+
+model WorkspaceMember {
+  id          String    @id
+  workspaceId String
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role        String    @default("member")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+}
+
+model WorkspaceInvite {
+  id           String    @id
+  workspaceId  String
+  workspace    Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  invitedById  String?
+  invitedBy    User?     @relation("InvitedBy", fields: [invitedById], references: [id], onDelete: SetNull)
+  email        String?
+  role         String    @default("member")
+  tokenHash    String    @unique
+  status       String    @default("pending")
+  acceptedById String?
+  acceptedBy   User?     @relation("AcceptedBy", fields: [acceptedById], references: [id], onDelete: SetNull)
+  expiresAt    DateTime
+  acceptedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([workspaceId, status])
+  @@index([email, status])
 }
 
 model Session {
@@ -51,6 +100,8 @@ model Endpoint {
   ownerTokenHash           String
   userId                   String?
   user                     User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspaceId              String?
+  workspace                Workspace?       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   name                     String
   responseStatus           Int              @default(200)
   responseBody             String           @default("{\"received\":true}")
@@ -63,6 +114,8 @@ model Endpoint {
   toleranceSeconds         Int              @default(300)
   retentionDays            Int              @default(7)
   burstThreshold           Int              @default(20)
+  alertWebhookUrl          String?
+  alertWebhookSecretEnc    String?
   retryMaxAttempts         Int              @default(1)
   retryBackoffStrategy     String           @default("exponential")
   retryInitialDelaySeconds Int              @default(30)
@@ -74,6 +127,7 @@ model Endpoint {
   replaySchedules          ReplaySchedule[]
 
   @@index([userId])
+  @@index([workspaceId])
 }
 
 model Event {
@@ -168,18 +222,22 @@ model RateLimitCounter {
 }
 
 model Alert {
-  id         String    @id
-  endpointId String
-  endpoint   Endpoint  @relation(fields: [endpointId], references: [id], onDelete: Cascade)
-  eventId    String?
-  event      Event?    @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  type       String
-  title      String
-  message    String
-  dedupeKey  String?   @unique
-  readAt     DateTime?
-  createdAt  DateTime  @default(now())
+  id               String    @id
+  endpointId       String
+  endpoint         Endpoint  @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  eventId          String?
+  event            Event?    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  type             String
+  title            String
+  message          String
+  dedupeKey        String?   @unique
+  readAt           DateTime?
+  acknowledgedAt   DateTime?
+  acknowledgedById String?
+  acknowledgedBy   User?     @relation("AcknowledgedAlerts", fields: [acknowledgedById], references: [id], onDelete: SetNull)
+  createdAt        DateTime  @default(now())
 
   @@index([endpointId, createdAt(sort: Desc)])
   @@index([endpointId, readAt])
+  @@index([endpointId, acknowledgedAt])
 }

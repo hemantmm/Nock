@@ -17,8 +17,56 @@ const contentType = z
   .max(160)
   .regex(/^[\w!#$&^_.+-]+\/[\w!#$&^_.+-]+(?:\s*;\s*[\w!#$&^_.+-]+=(?:[\w!#$&^_.+-]+|"[^"\\]{0,80}"))*$/);
 
+export const workspaceRoleSchema = z.enum(["owner", "admin", "member", "viewer"]);
+export const inviteRoleSchema = z.enum(["admin", "member", "viewer"]);
+export const alertTypeSchema = z.enum(["signature_failure", "traffic_burst", "replay_failure", "test"]);
+
+export const createWorkspaceSchema = z.object({
+  name: z.string().trim().min(1, "Workspace name is required.").max(80),
+});
+
+export const updateWorkspaceSchema = z.object({
+  name: z.string().trim().min(1, "Workspace name is required.").max(80),
+});
+
+export const createInviteSchema = z.object({
+  email: z.string().trim().email("Enter a valid email address.").max(200).optional(),
+  role: inviteRoleSchema.default("member"),
+  expiresInDays: z.number().int().min(1).max(30).default(7),
+});
+
+export const updateMemberRoleSchema = z.object({
+  role: workspaceRoleSchema,
+});
+
+export const transferEndpointSchema = z.object({
+  targetWorkspaceId: z.string().min(1).max(100).nullable().optional(),
+  targetEmail: z.string().trim().email("Enter a valid email address.").max(200).optional(),
+  rotateOwnerToken: z.boolean().optional(),
+});
+
+export const testAlertSchema = z.object({
+  webhookUrl: z.string().trim().url("Enter a valid http or https URL.").max(2000).optional(),
+  webhookSecret: z.string().max(512).optional(),
+  message: z.string().trim().max(300).optional(),
+});
+
+export const acknowledgeEndpointAlertsSchema = z.object({
+  alertIds: z.array(z.string().min(1).max(100)).max(200).optional(),
+  all: z.boolean().optional(),
+  type: alertTypeSchema.optional(),
+});
+
+export const acknowledgeGlobalAlertsSchema = z.object({
+  endpointId: z.string().min(1).max(100).optional(),
+  alertIds: z.array(z.string().min(1).max(100)).max(200).optional(),
+  all: z.boolean().optional(),
+  type: alertTypeSchema.optional(),
+});
+
 export const createEndpointSchema = z.object({
   name: z.string().max(80).optional(),
+  workspaceId: z.string().min(1).max(100).optional(),
 });
 
 export const updateEndpointSchema = z.object({
@@ -44,6 +92,8 @@ export const updateEndpointSchema = z.object({
   toleranceSeconds: z.number().int().min(0).max(86_400).optional(),
   retentionDays: z.number().int().min(1).max(30).optional(),
   burstThreshold: z.number().int().min(0).max(100_000).optional(),
+  alertWebhookUrl: z.string().trim().max(2000).nullable().optional(),
+  alertWebhookSecret: z.string().max(512).nullable().optional(),
   retryMaxAttempts: z.number().int().min(1).max(10).optional(),
   retryBackoffStrategy: backoffStrategySchema.optional(),
   retryInitialDelaySeconds: z.number().int().min(5).max(3_600).optional(),

@@ -1,12 +1,22 @@
 import { Prisma, type Endpoint, type Event, type Replay } from "@prisma/client";
-import { assertCsrf, sessionFromRequest, userFromApiToken } from "./auth";
+import { assertCsrf, normalizeEmail, sessionFromRequest, userFromApiToken } from "./auth";
 import { defaultRetentionDays } from "./constants";
 import { generateId, generateToken, hashToken, timingSafeEqualString } from "./crypto";
 import { prisma } from "./db";
 import { HttpError } from "./http";
-import { decryptSecret, encryptSecret, secretPreview } from "./secrets";
-import type { BackoffStrategy, EndpointView, ProviderId, SigningEncoding } from "./types";
 import { isProvider, isSigningEncoding } from "./providers";
+import { decryptSecret, encryptSecret, secretPreview } from "./secrets";
+import type { BackoffStrategy, EndpointView, ProviderId, SigningEncoding, WorkspaceRole } from "./types";
+import { hasWorkspacePermission, normalizeWorkspaceRole, requireWorkspaceMember } from "./workspaces";
+
+export type EndpointPermission = "read" | "operate" | "manage" | "owner";
+
+const PERMISSION_MIN_ROLE: Record<EndpointPermission, WorkspaceRole> = {
+  read: "viewer",
+  operate: "member",
+  manage: "admin",
+  owner: "owner",
+};
 
 export type EndpointUpdate = {
   name?: string;
@@ -21,24 +31,44 @@ export type EndpointUpdate = {
   toleranceSeconds?: number;
   retentionDays?: number;
   burstThreshold?: number;
+  alertWebhookUrl?: string | null;
+  alertWebhookSecret?: string | null;
   retryMaxAttempts?: number;
   retryBackoffStrategy?: BackoffStrategy;
   retryInitialDelaySeconds?: number;
   retryMaxDelaySeconds?: number;
 };
 
-export async function createEndpoint(name?: string, userId?: string | null): Promise<{ endpoint: Endpoint; token: string }> {
+export async function createEndpoint(
+  name?: string,
+  userId?: string | null,
+  workspaceId?: string | null,
+): Promise<{ endpoint: Endpoint; token: string; workspaceName?: string | null; role?: WorkspaceRole }> {
+  let resolvedWorkspaceId: string | null = null;
+  let workspaceName: string | null = null;
+  let role: WorkspaceRole = "owner";
+
+  if (workspaceId) {
+    if (!userId) throw new HttpError(401, "Sign in required to create a workspace endpoint.");
+    const access = await requireWorkspaceMember(userId, workspaceId, "member");
+    if (!access) throw new HttpError(404, "Workspace not found.");
+    resolvedWorkspaceId = access.workspace.id;
+    workspaceName = access.workspace.name;
+    role = access.role;
+  }
+
   const token = generateToken();
   const endpoint = await prisma.endpoint.create({
     data: {
       id: generateId("ep"),
       ownerTokenHash: hashToken(token),
-      userId: userId ?? null,
+      userId: resolvedWorkspaceId ? null : (userId ?? null),
+      workspaceId: resolvedWorkspaceId,
       name: name?.trim() || "Untitled endpoint",
       retentionDays: defaultRetentionDays(),
     },
   });
-  return { endpoint, token };
+  return { endpoint, token, workspaceName, role };
 }
 
 export async function endpointFromToken(id: string, token: string | null): Promise<Endpoint | null> {
@@ -59,33 +89,137 @@ export function readOwnerToken(req: Request): string | null {
   return header || null;
 }
 
-export async function requireEndpoint(req: Request, id: string): Promise<Endpoint | null> {
-  if (!isEndpointId(id)) return null;
-  const endpoint = await prisma.endpoint.findUnique({ where: { id } });
-  if (!endpoint) return null;
-  return authorizeEndpoint(req, endpoint);
+export async function requireEndpoint(
+  req: Request,
+  id: string,
+  permission: EndpointPermission = "read",
+): Promise<Endpoint | null> {
+  const result = await requireEndpointWithRole(req, id, permission);
+  return result?.endpoint ?? null;
 }
 
-export async function authorizeEndpoint(req: Request, endpoint: Endpoint): Promise<Endpoint | null> {
+export async function requireEndpointWithRole(
+  req: Request,
+  id: string,
+  permission: EndpointPermission = "read",
+): Promise<{ endpoint: Endpoint; role: WorkspaceRole; workspaceName: string | null; actorUserId: string | null } | null> {
+  if (!isEndpointId(id)) return null;
+  const endpoint = await prisma.endpoint.findUnique({
+    where: { id },
+    include: { workspace: { select: { name: true } } },
+  });
+  if (!endpoint) return null;
+  const auth = await authorizeEndpointWithRole(req, endpoint, permission);
+  if (!auth) return null;
+  return {
+    endpoint,
+    role: auth.role,
+    workspaceName: endpoint.workspace?.name ?? null,
+    actorUserId: auth.actorUserId,
+  };
+}
+
+export async function authorizeEndpoint(
+  req: Request,
+  endpoint: Endpoint,
+  permission: EndpointPermission = "read",
+): Promise<Endpoint | null> {
+  const auth = await authorizeEndpointWithRole(req, endpoint, permission);
+  return auth?.endpoint ?? null;
+}
+
+export async function authorizeEndpointWithRole(
+  req: Request,
+  endpoint: Endpoint,
+  permission: EndpointPermission = "read",
+): Promise<{ endpoint: Endpoint; role: WorkspaceRole; actorUserId: string | null } | null> {
   const bearer = readOwnerToken(req);
+  let actorUserId: string | null = null;
+
   if (bearer?.startsWith("ht_")) {
     const user = await userFromApiToken(bearer);
-    if (user && endpoint.userId === user.id) return endpoint;
+    if (user) actorUserId = user.id;
   }
-  if (bearer && timingSafeEqualString(hashToken(bearer), endpoint.ownerTokenHash)) return endpoint;
-  const session = await sessionFromRequest(req);
-  if (session && endpoint.userId === session.userId) {
-    if (req.method !== "GET" && req.method !== "HEAD") assertCsrf(req, session);
-    return endpoint;
+  if (!actorUserId && bearer && timingSafeEqualString(hashToken(bearer), endpoint.ownerTokenHash)) {
+    return { endpoint, role: "owner", actorUserId: null };
+  }
+  if (!actorUserId) {
+    const session = await sessionFromRequest(req);
+    if (session) {
+      if (req.method !== "GET" && req.method !== "HEAD") assertCsrf(req, session);
+      actorUserId = session.userId;
+    }
+  }
+
+  if (!actorUserId) return null;
+  if (endpoint.userId && endpoint.userId === actorUserId) {
+    return { endpoint, role: "owner", actorUserId };
+  }
+  if (endpoint.workspaceId) {
+    const membership = await prisma.workspaceMember.findUnique({
+      where: { workspaceId_userId: { workspaceId: endpoint.workspaceId, userId: actorUserId } },
+    });
+    if (!membership) return null;
+    const role = normalizeWorkspaceRole(membership.role);
+    const minRole = PERMISSION_MIN_ROLE[permission];
+    if (!hasWorkspacePermission(role, minRole)) {
+      throw new HttpError(403, "You do not have permission for this action in this workspace.");
+    }
+    return { endpoint, role, actorUserId };
   }
   return null;
 }
 
-export async function listOwnedEndpoints(userId: string): Promise<Endpoint[]> {
-  return prisma.endpoint.findMany({
-    where: { userId },
-    orderBy: { createdAt: "desc" },
-  });
+export async function listOwnedEndpoints(
+  userId: string,
+  workspaceId?: string | null,
+): Promise<Array<{ endpoint: Endpoint; workspaceName: string | null; role: WorkspaceRole }>> {
+  if (workspaceId) {
+    const access = await requireWorkspaceMember(userId, workspaceId, "viewer");
+    if (!access) throw new HttpError(404, "Workspace not found.");
+    const rows = await prisma.endpoint.findMany({
+      where: { workspaceId },
+      orderBy: { createdAt: "desc" },
+    });
+    return rows.map((endpoint) => ({
+      endpoint,
+      workspaceName: access.workspace.name,
+      role: access.role,
+    }));
+  }
+
+  const [personal, memberships] = await Promise.all([
+    prisma.endpoint.findMany({
+      where: { userId, workspaceId: null },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.workspaceMember.findMany({
+      where: { userId },
+      include: {
+        workspace: {
+          include: {
+            endpoints: { orderBy: { createdAt: "desc" } },
+          },
+        },
+      },
+    }),
+  ]);
+
+  const combined: Array<{ endpoint: Endpoint; workspaceName: string | null; role: WorkspaceRole }> = [
+    ...personal.map((endpoint) => ({ endpoint, workspaceName: null, role: "owner" as WorkspaceRole })),
+  ];
+  for (const membership of memberships) {
+    const role = normalizeWorkspaceRole(membership.role);
+    for (const endpoint of membership.workspace.endpoints) {
+      combined.push({
+        endpoint,
+        workspaceName: membership.workspace.name,
+        role,
+      });
+    }
+  }
+  combined.sort((a, b) => b.endpoint.createdAt.getTime() - a.endpoint.createdAt.getTime());
+  return combined;
 }
 
 export async function claimEndpoint(userId: string, endpointId: string, ownerToken: string): Promise<Endpoint> {
@@ -94,9 +228,73 @@ export async function claimEndpoint(userId: string, endpointId: string, ownerTok
   if (!endpoint || !timingSafeEqualString(hashToken(ownerToken), endpoint.ownerTokenHash)) {
     throw new HttpError(404, "Endpoint not found.");
   }
+  if (endpoint.workspaceId) throw new HttpError(404, "Endpoint not found.");
   if (endpoint.userId && endpoint.userId !== userId) throw new HttpError(404, "Endpoint not found.");
   if (endpoint.userId === userId) return endpoint;
   return prisma.endpoint.update({ where: { id: endpoint.id }, data: { userId } });
+}
+
+export async function transferEndpoint(input: {
+  endpoint: Endpoint;
+  actorUserId: string;
+  targetWorkspaceId?: string | null;
+  targetEmail?: string;
+  rotateOwnerToken?: boolean;
+}): Promise<{ endpoint: Endpoint; workspaceName: string | null; role: WorkspaceRole; ownerToken?: string }> {
+  let nextUserId: string | null = input.endpoint.userId;
+  let nextWorkspaceId: string | null = input.endpoint.workspaceId;
+  let nextWorkspaceName: string | null = null;
+  let nextRole: WorkspaceRole = "owner";
+
+  if (input.targetEmail) {
+    const email = normalizeEmail(input.targetEmail);
+    const targetUser = await prisma.user.findUnique({ where: { email } });
+    if (!targetUser) {
+      throw new HttpError(404, "No HookTrace account exists with that email.");
+    }
+    nextUserId = targetUser.id;
+    nextWorkspaceId = null;
+    nextWorkspaceName = null;
+    nextRole = targetUser.id === input.actorUserId ? "owner" : "viewer";
+  } else if (input.targetWorkspaceId) {
+    const targetAccess = await requireWorkspaceMember(input.actorUserId, input.targetWorkspaceId, "admin");
+    if (!targetAccess) {
+      throw new HttpError(404, "Target workspace not found.");
+    }
+    nextUserId = null;
+    nextWorkspaceId = targetAccess.workspace.id;
+    nextWorkspaceName = targetAccess.workspace.name;
+    nextRole = targetAccess.role;
+  } else if (input.targetWorkspaceId === null) {
+    nextUserId = input.actorUserId;
+    nextWorkspaceId = null;
+    nextWorkspaceName = null;
+    nextRole = "owner";
+  } else {
+    throw new HttpError(400, "Choose a target workspace or user email.");
+  }
+
+  let ownerToken: string | undefined;
+  const data: Prisma.EndpointUpdateInput = {
+    user: nextUserId ? { connect: { id: nextUserId } } : { disconnect: true },
+    workspace: nextWorkspaceId ? { connect: { id: nextWorkspaceId } } : { disconnect: true },
+  };
+  if (input.rotateOwnerToken) {
+    ownerToken = generateToken();
+    data.ownerTokenHash = hashToken(ownerToken);
+  }
+
+  const updated = await prisma.endpoint.update({
+    where: { id: input.endpoint.id },
+    data,
+  });
+
+  return {
+    endpoint: updated,
+    workspaceName: nextWorkspaceName,
+    role: nextRole,
+    ...(ownerToken ? { ownerToken } : {}),
+  };
 }
 
 export function isEndpointId(id: string): boolean {
@@ -120,6 +318,26 @@ export async function updateEndpoint(endpoint: Endpoint, update: EndpointUpdate)
   if (update.signingEncoding !== undefined) data.signingEncoding = update.signingEncoding;
   if (update.timestampHeader !== undefined) data.timestampHeader = update.timestampHeader?.trim() || null;
 
+  if (update.alertWebhookUrl !== undefined) {
+    const trimmed = update.alertWebhookUrl?.trim() || null;
+    if (trimmed) {
+      let parsed: URL;
+      try {
+        parsed = new URL(trimmed);
+      } catch {
+        throw new HttpError(400, "Enter a valid alert webhook URL.");
+      }
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new HttpError(400, "Alert webhook URL must start with http:// or https://.");
+      }
+    }
+    data.alertWebhookUrl = trimmed;
+    if (!trimmed) data.alertWebhookSecretEnc = null;
+  }
+  if (update.alertWebhookSecret !== undefined) {
+    data.alertWebhookSecretEnc = update.alertWebhookSecret ? encryptSecret(update.alertWebhookSecret) : null;
+  }
+
   if (update.signingProvider !== undefined) {
     data.signingProvider = update.signingProvider;
     if (update.signingProvider === null) data.signingSecretEnc = null;
@@ -142,7 +360,10 @@ export function signingSettingsChanged(update: EndpointUpdate): boolean {
   );
 }
 
-export function presentEndpoint(endpoint: Endpoint, options?: { includeSecret?: boolean }): EndpointView & {
+export function presentEndpoint(
+  endpoint: Endpoint,
+  options?: { includeSecret?: boolean; workspaceName?: string | null; role?: WorkspaceRole },
+): EndpointView & {
   signingSecret?: string | null;
 } {
   let preview: string | null = null;
@@ -156,11 +377,22 @@ export function presentEndpoint(endpoint: Endpoint, options?: { includeSecret?: 
       preview = "unavailable";
     }
   }
+  let alertWebhookSecretPreview: string | null = null;
+  if (endpoint.alertWebhookSecretEnc) {
+    try {
+      alertWebhookSecretPreview = secretPreview(decryptSecret(endpoint.alertWebhookSecretEnc));
+    } catch {
+      alertWebhookSecretPreview = "unavailable";
+    }
+  }
   const provider = isProvider(endpoint.signingProvider) ? endpoint.signingProvider : null;
   return {
     id: endpoint.id,
     name: endpoint.name,
     hookPath: `/h/${endpoint.id}`,
+    workspaceId: endpoint.workspaceId ?? null,
+    workspaceName: options?.workspaceName ?? null,
+    role: options?.role ?? "owner",
     responseStatus: endpoint.responseStatus,
     responseBody: endpoint.responseBody,
     responseContentType: endpoint.responseContentType,
@@ -173,6 +405,9 @@ export function presentEndpoint(endpoint: Endpoint, options?: { includeSecret?: 
     toleranceSeconds: endpoint.toleranceSeconds,
     retentionDays: endpoint.retentionDays,
     burstThreshold: endpoint.burstThreshold,
+    alertWebhookUrl: endpoint.alertWebhookUrl ?? null,
+    hasAlertWebhookSecret: Boolean(endpoint.alertWebhookSecretEnc) && alertWebhookSecretPreview !== "unavailable",
+    alertWebhookSecretPreview,
     retryMaxAttempts: endpoint.retryMaxAttempts,
     retryBackoffStrategy: endpoint.retryBackoffStrategy === "fixed" ? "fixed" : "exponential",
     retryInitialDelaySeconds: endpoint.retryInitialDelaySeconds,
@@ -188,6 +423,15 @@ export function signingSecretOf(endpoint: Endpoint): { secret: string | null; er
     return { secret: decryptSecret(endpoint.signingSecretEnc) };
   } catch {
     return { secret: null, error: "decrypt" };
+  }
+}
+
+export function alertWebhookSecretOf(endpoint: Endpoint): string | null {
+  if (!endpoint.alertWebhookSecretEnc) return null;
+  try {
+    return decryptSecret(endpoint.alertWebhookSecretEnc);
+  } catch {
+    return null;
   }
 }
 

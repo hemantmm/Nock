@@ -12,7 +12,7 @@ type RouteContext = { params: Promise<{ id: string }> };
 export async function POST(req: Request, context: RouteContext): Promise<Response> {
   try {
     const { id } = await context.params;
-    const endpoint = await requireEndpoint(req, id);
+    const endpoint = await requireEndpoint(req, id, "operate");
     if (!endpoint) return json({ error: "Endpoint not found." }, 404);
     const limit = await consumeRate(`sample:${endpoint.id}`, 30, 60_000);
     if (!limit.ok) {

@@ -24,7 +24,7 @@ export async function GET(req: Request, context: RouteContext): Promise<Response
 export async function PATCH(req: Request, context: RouteContext): Promise<Response> {
   try {
     const { id } = await context.params;
-    const endpoint = await requireEndpoint(req, id);
+    const endpoint = await requireEndpoint(req, id, "operate");
     if (!endpoint) return json({ error: "Endpoint not found." }, 404);
     const body = parseSchema(z.object({ alertId: z.string().max(100).optional(), all: z.boolean().optional() }), await readJson(req));
     if (!body.alertId && !body.all) return json({ error: "Choose an alert to mark as read." }, 400);

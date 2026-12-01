@@ -1,6 +1,7 @@
 import {
   presentEndpoint,
   requireEndpoint,
+  requireEndpointWithRole,
   signingSettingsChanged,
   updateEndpoint,
 } from "@/lib/endpoints";
@@ -17,10 +18,16 @@ type RouteContext = { params: Promise<{ id: string }> };
 export async function GET(req: Request, context: RouteContext): Promise<Response> {
   try {
     const { id } = await context.params;
-    const endpoint = await requireEndpoint(req, id);
-    if (!endpoint) return json({ error: "Endpoint not found." }, 404);
+    const access = await requireEndpointWithRole(req, id, "read");
+    if (!access) return json({ error: "Endpoint not found." }, 404);
     const url = new URL(req.url);
-    return json(presentEndpoint(endpoint, { includeSecret: url.searchParams.get("includeSecret") === "1" }));
+    return json(
+      presentEndpoint(access.endpoint, {
+        includeSecret: url.searchParams.get("includeSecret") === "1",
+        workspaceName: access.workspaceName,
+        role: access.role,
+      }),
+    );
   } catch (error) {
     return errorResponse(error);
   }
@@ -29,13 +36,20 @@ export async function GET(req: Request, context: RouteContext): Promise<Response
 export async function PATCH(req: Request, context: RouteContext): Promise<Response> {
   try {
     const { id } = await context.params;
-    const endpoint = await requireEndpoint(req, id);
-    if (!endpoint) return json({ error: "Endpoint not found." }, 404);
+    const access = await requireEndpointWithRole(req, id, "manage");
+    if (!access) return json({ error: "Endpoint not found." }, 404);
     const update = parseSchema(updateEndpointSchema, await readJson(req));
     if (update.signingSecret === "") update.signingSecret = null;
-    const saved = await updateEndpoint(endpoint, update);
+    if (update.alertWebhookUrl === "") update.alertWebhookUrl = null;
+    if (update.alertWebhookSecret === "") update.alertWebhookSecret = null;
+    const saved = await updateEndpoint(access.endpoint, update);
     if (signingSettingsChanged(update)) await reverifyRecentEvents(saved);
-    return json(presentEndpoint(saved));
+    return json(
+      presentEndpoint(saved, {
+        workspaceName: access.workspaceName,
+        role: access.role,
+      }),
+    );
   } catch (error) {
     return errorResponse(error);
   }
@@ -44,7 +58,7 @@ export async function PATCH(req: Request, context: RouteContext): Promise<Respon
 export async function DELETE(req: Request, context: RouteContext): Promise<Response> {
   try {
     const { id } = await context.params;
-    const endpoint = await requireEndpoint(req, id);
+    const endpoint = await requireEndpoint(req, id, "owner");
     if (!endpoint) return json({ error: "Endpoint not found." }, 404);
     await prisma.endpoint.delete({ where: { id: endpoint.id } });
     return json({ deleted: true });

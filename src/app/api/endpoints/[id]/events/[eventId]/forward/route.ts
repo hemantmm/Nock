@@ -14,7 +14,7 @@ const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIO
 export async function POST(req: Request, context: RouteContext): Promise<Response> {
   try {
     const { id, eventId } = await context.params;
-    const endpoint = await requireEndpoint(req, id);
+    const endpoint = await requireEndpoint(req, id, "operate");
     if (!endpoint) return json({ error: "Endpoint not found." }, 404);
     const event = await getEvent(endpoint.id, eventId);
     if (!event) return json({ error: "Request not found." }, 404);

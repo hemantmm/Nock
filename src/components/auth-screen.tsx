@@ -33,6 +33,11 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
         setError(data.error || "Could not sign in.");
         return;
       }
+      const nextParam = new URLSearchParams(window.location.search).get("next");
+      if (nextParam && nextParam.startsWith("/") && !nextParam.startsWith("//")) {
+        router.push(nextParam);
+        return;
+      }
       const pendingClaim = loadEndpoints().length > 0;
       router.push(pendingClaim ? "/dashboard?claim=1" : "/dashboard");
     } catch {

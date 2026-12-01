@@ -108,6 +108,9 @@ export type EndpointView = {
   id: string;
   name: string;
   hookPath: string;
+  workspaceId: string | null;
+  workspaceName: string | null;
+  role: WorkspaceRole;
   responseStatus: number;
   responseBody: string;
   responseContentType: string;
@@ -120,6 +123,9 @@ export type EndpointView = {
   toleranceSeconds: number;
   retentionDays: number;
   burstThreshold: number;
+  alertWebhookUrl: string | null;
+  hasAlertWebhookSecret: boolean;
+  alertWebhookSecretPreview: string | null;
   retryMaxAttempts: number;
   retryBackoffStrategy: BackoffStrategy;
   retryInitialDelaySeconds: number;
@@ -127,13 +133,52 @@ export type EndpointView = {
   createdAt: string;
 };
 
+export type AlertType = "signature_failure" | "traffic_burst" | "replay_failure" | "test";
+
 export type AlertView = {
   id: string;
+  endpointId: string;
+  endpointName?: string;
   eventId: string | null;
-  type: "signature_failure" | "traffic_burst" | "replay_failure";
+  type: AlertType;
   title: string;
   message: string;
   readAt: string | null;
+  acknowledgedAt: string | null;
+  acknowledgedById: string | null;
+  acknowledgedByEmail?: string | null;
+  createdAt: string;
+};
+
+export type WorkspaceRole = "owner" | "admin" | "member" | "viewer";
+
+export type WorkspaceSummaryView = {
+  id: string;
+  name: string;
+  role: WorkspaceRole;
+  memberCount: number;
+  endpointCount: number;
+  createdAt: string;
+};
+
+export type WorkspaceMemberView = {
+  id: string;
+  userId: string;
+  email: string;
+  name: string | null;
+  role: WorkspaceRole;
+  createdAt: string;
+};
+
+export type WorkspaceInviteView = {
+  id: string;
+  workspaceId: string;
+  workspaceName: string;
+  email: string | null;
+  role: Exclude<WorkspaceRole, "owner">;
+  status: "pending" | "accepted" | "declined" | "revoked" | "expired";
+  invitedByEmail: string | null;
+  expiresAt: string;
   createdAt: string;
 };
 

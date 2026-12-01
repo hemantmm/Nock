@@ -34,7 +34,7 @@ export async function GET(req: Request, context: RouteContext): Promise<Response
 export async function DELETE(req: Request, context: RouteContext): Promise<Response> {
   try {
     const { id } = await context.params;
-    const endpoint = await requireEndpoint(req, id);
+    const endpoint = await requireEndpoint(req, id, "manage");
     if (!endpoint) return json({ error: "Endpoint not found." }, 404);
     const result = await prisma.event.deleteMany({ where: { endpointId: endpoint.id } });
     return json({ deleted: result.count });

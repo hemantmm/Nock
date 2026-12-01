@@ -138,6 +138,38 @@ export async function userFromApiToken(token: string): Promise<User | null> {
   return row.user;
 }
 
+function readBearerToken(req: Request): string | null {
+  const authorization = req.headers.get("authorization");
+  if (!authorization?.toLowerCase().startsWith("bearer ")) return null;
+  const token = authorization.slice(7).trim();
+  return token || null;
+}
+
+export async function authenticateRequestUser(
+  req: Request,
+  options?: { skipCsrf?: boolean },
+): Promise<User | null> {
+  const bearer = readBearerToken(req);
+  if (bearer?.startsWith(API_PREFIX)) {
+    return userFromApiToken(bearer);
+  }
+  const session = await sessionFromRequest(req);
+  if (!session) return null;
+  if (!options?.skipCsrf && req.method !== "GET" && req.method !== "HEAD") {
+    assertCsrf(req, session);
+  }
+  return session.user;
+}
+
+export async function requireRequestUser(
+  req: Request,
+  options?: { skipCsrf?: boolean },
+): Promise<User> {
+  const user = await authenticateRequestUser(req, options);
+  if (!user) throw new HttpError(401, "Sign in required.");
+  return user;
+}
+
 export function githubOAuthEnabled(): boolean {
   return Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET);
 }

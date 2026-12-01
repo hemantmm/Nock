@@ -16,8 +16,13 @@ export async function GET(req: Request): Promise<Response> {
     const session = apiUser ? null : await sessionFromRequest(req);
     const userId = apiUser?.id ?? session?.userId;
     if (!userId) return json({ error: "Sign in required." }, 401);
-    const endpoints = await listOwnedEndpoints(userId);
-    return json({ endpoints: endpoints.map((endpoint) => presentEndpoint(endpoint)) });
+    const workspaceId = new URL(req.url).searchParams.get("workspaceId") || undefined;
+    const endpoints = await listOwnedEndpoints(userId, workspaceId);
+    return json({
+      endpoints: endpoints.map(({ endpoint, workspaceName, role }) =>
+        presentEndpoint(endpoint, { workspaceName, role }),
+      ),
+    });
   } catch (error) {
     return errorResponse(error);
   }
@@ -39,8 +44,12 @@ export async function POST(req: Request): Promise<Response> {
     const apiUser = bearer?.startsWith("ht_") ? await userFromApiToken(bearer) : null;
     const session = apiUser ? null : await sessionFromRequest(req);
     if (session) assertCsrf(req, session);
-    const { endpoint, token } = await createEndpoint(body.name, apiUser?.id ?? session?.userId ?? null);
-    return json({ ...presentEndpoint(endpoint), token }, 201);
+    const { endpoint, token, workspaceName, role } = await createEndpoint(
+      body.name,
+      apiUser?.id ?? session?.userId ?? null,
+      body.workspaceId,
+    );
+    return json({ ...presentEndpoint(endpoint, { workspaceName, role }), token }, 201);
   } catch (error) {
     return errorResponse(error);
   }

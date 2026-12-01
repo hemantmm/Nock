@@ -10,7 +10,7 @@ type RouteContext = { params: Promise<{ id: string; scheduleId: string }> };
 export async function POST(req: Request, context: RouteContext): Promise<Response> {
   try {
     const { id, scheduleId } = await context.params;
-    const endpoint = await requireEndpoint(req, id);
+    const endpoint = await requireEndpoint(req, id, "operate");
     if (!endpoint) return json({ error: "Endpoint not found." }, 404);
     const schedule = await stopReplaySchedule(endpoint.id, scheduleId);
     return json({ schedule });

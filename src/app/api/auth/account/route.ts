@@ -20,7 +20,21 @@ export async function DELETE(req: Request): Promise<Response> {
     } else if (normalizeEmail(body.confirmEmail ?? "") !== session.user.email) {
       throw new HttpError(400, "Type your email to confirm account deletion.");
     }
-    await prisma.user.delete({ where: { id: session.userId } });
+    await prisma.$transaction(async (tx) => {
+      const memberships = await tx.workspaceMember.findMany({
+        where: { userId: session.userId, role: "owner" },
+        select: { workspaceId: true },
+      });
+      for (const membership of memberships) {
+        const otherOwnerCount = await tx.workspaceMember.count({
+          where: { workspaceId: membership.workspaceId, role: "owner", userId: { not: session.userId } },
+        });
+        if (otherOwnerCount === 0) {
+          await tx.workspace.delete({ where: { id: membership.workspaceId } });
+        }
+      }
+      await tx.user.delete({ where: { id: session.userId } });
+    });
     return jsonWithCookies({ deleted: true }, 200, clearSessionCookies());
   } catch (error) {
     return errorResponse(error);
