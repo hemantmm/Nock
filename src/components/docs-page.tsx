@@ -170,11 +170,13 @@ export function DocsPage() {
           <p className="text-sm leading-relaxed text-muted-foreground">
             In a long-running Node process, <code className="font-mono">instrumentation.ts</code> runs hourly event
             retention cleanup and 15-second scheduled retry checks in-process. On serverless hosts (such as Vercel),{" "}
-            <code className="font-mono">vercel.json</code> schedules both{" "}
-            <code className="font-mono">/api/cron/cleanup</code> and{" "}
-            <code className="font-mono">/api/cron/retries</code> using <code className="font-mono">CRON_SECRET</code>{" "}
-            bearer authorization. Note: Vercel Hobby plans restrict cron frequency to daily, so use Vercel Pro or an
-            external minute-level scheduler for fast scheduled retries.
+            <code className="font-mono">vercel.json</code> schedules daily{" "}
+            <code className="font-mono">/api/cron/cleanup</code> (<code className="font-mono">0 4 * * *</code>) and{" "}
+            <code className="font-mono">/api/cron/retries</code> (<code className="font-mono">0 5 * * *</code>) jobs
+            for Vercel Hobby compatibility using <code className="font-mono">CRON_SECRET</code> bearer authorization.
+            For minute-level scheduled retries on Vercel, upgrade to Vercel Pro (change the schedule to{" "}
+            <code className="font-mono">* * * * *</code>) or point an external scheduler at{" "}
+            <code className="font-mono">GET /api/cron/retries</code>.
           </p>
         </section>
       </main>

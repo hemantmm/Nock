@@ -7,7 +7,7 @@
     },
     {
       "path": "/api/cron/retries",
-      "schedule": "* * * * *"
+      "schedule": "0 5 * * *"
     }
   ]
 }
