@@ -104,6 +104,14 @@ export type EventDetail = EventSummary & {
   schedules: ReplayScheduleView[];
 };
 
+export type EndpointStats = {
+  eventCount: number;
+  lastEventAt: string | null;
+  unacknowledgedAlertCount: number;
+  activeRetryCount: number;
+  failedVerificationCount: number;
+};
+
 export type EndpointView = {
   id: string;
   name: string;
@@ -131,6 +139,7 @@ export type EndpointView = {
   retryInitialDelaySeconds: number;
   retryMaxDelaySeconds: number;
   createdAt: string;
+  stats?: EndpointStats;
 };
 
 export type AlertType = "signature_failure" | "traffic_burst" | "replay_failure" | "test";
@@ -180,6 +189,58 @@ export type WorkspaceInviteView = {
   invitedByEmail: string | null;
   expiresAt: string;
   createdAt: string;
+};
+
+export type AnalyticsWindow = "24h" | "7d" | "30d";
+
+export type AnalyticsBucket = {
+  start: string;
+  label: string;
+  total: number;
+  valid: number;
+  invalid: number;
+  replaysSucceeded: number;
+  replaysFailed: number;
+};
+
+export type EndpointAnalytics = {
+  window: AnalyticsWindow;
+  since: string;
+  events: {
+    total: number;
+    valid: number;
+    invalid: number;
+    unchecked: number;
+    verificationPassRate: number | null;
+    avgBodySize: number;
+    truncatedCount: number;
+    methods: Array<{ method: string; count: number }>;
+    responseStatuses: Array<{ status: number; count: number }>;
+  };
+  replays: {
+    total: number;
+    succeeded: number;
+    failed: number;
+    successRate: number | null;
+    avgLatencyMs: number | null;
+    bySource: {
+      replay: number;
+      forward: number;
+      scheduled_retry: number;
+    };
+  };
+  schedules: {
+    active: number;
+    succeeded: number;
+    exhausted: number;
+    stopped: number;
+  };
+  alerts: {
+    total: number;
+    unacknowledged: number;
+    byType: Record<AlertType, number>;
+  };
+  buckets: AnalyticsBucket[];
 };
 
 export type EndpointCreated = EndpointView & {

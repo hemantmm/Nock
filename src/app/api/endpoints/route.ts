@@ -19,8 +19,8 @@ export async function GET(req: Request): Promise<Response> {
     const workspaceId = new URL(req.url).searchParams.get("workspaceId") || undefined;
     const endpoints = await listOwnedEndpoints(userId, workspaceId);
     return json({
-      endpoints: endpoints.map(({ endpoint, workspaceName, role }) =>
-        presentEndpoint(endpoint, { workspaceName, role }),
+      endpoints: endpoints.map(({ endpoint, workspaceName, role, stats }) =>
+        presentEndpoint(endpoint, { workspaceName, role, stats }),
       ),
     });
   } catch (error) {

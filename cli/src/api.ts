@@ -1,5 +1,26 @@
 import type { CapturedEvent, HeaderPair, VerificationSnapshot } from "./target.js";
 
+export type CliEndpointItem = {
+  id: string;
+  name: string;
+  hookPath: string;
+  workspaceId: string | null;
+  workspaceName: string | null;
+  role: string;
+  signingProvider: string | null;
+  createdAt: string;
+  stats?: {
+    eventCount: number;
+    lastEventAt: string | null;
+    unacknowledgedAlertCount: number;
+    activeRetryCount: number;
+  };
+};
+
+export type CreatedEndpointItem = CliEndpointItem & {
+  token: string;
+};
+
 type DetailResponse = {
   id: string;
   method: string;
@@ -14,6 +35,38 @@ type DetailResponse = {
     summary: string;
   } | null;
 };
+
+export async function listEndpoints(
+  server: string,
+  token: string,
+  workspaceId?: string,
+): Promise<CliEndpointItem[]> {
+  const qs = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : "";
+  const response = await fetch(`${trimSlash(server)}/api/endpoints${qs}`, {
+    headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+  });
+  if (!response.ok) throw new Error(await errorMessage(response));
+  const body = (await response.json()) as { endpoints: CliEndpointItem[] };
+  return body.endpoints ?? [];
+}
+
+export async function createEndpoint(
+  server: string,
+  token: string,
+  input: { name?: string; workspaceId?: string },
+): Promise<CreatedEndpointItem> {
+  const response = await fetch(`${trimSlash(server)}/api/endpoints`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+      accept: "application/json",
+    },
+    body: JSON.stringify(input),
+  });
+  if (!response.ok) throw new Error(await errorMessage(response));
+  return (await response.json()) as CreatedEndpointItem;
+}
 
 export async function fetchEvent(
   server: string,

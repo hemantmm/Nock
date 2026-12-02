@@ -36,6 +36,19 @@ export function loadCredentials(server?: string, dir = configDir()): StoredCrede
   }
 }
 
+export function removeCredentials(server?: string, dir = configDir()): boolean {
+  const file = credentialsPath(dir);
+  if (!fs.existsSync(file)) return false;
+  if (server) {
+    const current = loadCredentials(undefined, dir);
+    if (current?.server && normalize(current.server) !== normalize(server)) {
+      return false;
+    }
+  }
+  fs.unlinkSync(file);
+  return true;
+}
+
 function normalize(url: string): string {
   return url.replace(/\/+$/, "");
 }

@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowRightLeft, Bell, Check, CheckCheck, Plus, Users } from "lucide-react";
+import { ArrowRightLeft, BarChart3, Bell, Check, CheckCheck, Plus, RotateCw, Search, ShieldAlert, Users } from "lucide-react";
 import { AccountHeader } from "@/components/account-header";
 import { CopyButton } from "@/components/copy-button";
+import { AnalyticsDialog } from "@/components/inbox/analytics-dialog";
 import { TransferEndpointDialog } from "@/components/transfer-dialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -49,6 +50,9 @@ export function DashboardPage() {
   const [newWsName, setNewWsName] = useState("");
   const [teamOpen, setTeamOpen] = useState(false);
   const [transferTarget, setTransferTarget] = useState<EndpointView | null>(null);
+  const [analyticsTarget, setAnalyticsTarget] = useState<EndpointView | null>(null);
+  const [search, setSearch] = useState("");
+  const [now, setNow] = useState(() => Date.now());
 
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [globalAlerts, setGlobalAlerts] = useState<AlertView[]>([]);
@@ -93,6 +97,11 @@ export function DashboardPage() {
   }, [loadAll, router]);
 
   useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
     const wsParam = params.get("workspace");
     if (wsParam) setScope(wsParam);
   }, [params]);
@@ -127,10 +136,33 @@ export function DashboardPage() {
   );
 
   const visibleEndpoints = useMemo(() => {
-    if (scope === "all") return endpoints;
-    if (scope === "personal") return endpoints.filter((ep) => !ep.workspaceId);
-    return endpoints.filter((ep) => ep.workspaceId === scope);
-  }, [endpoints, scope]);
+    const scoped =
+      scope === "all"
+        ? endpoints
+        : scope === "personal"
+          ? endpoints.filter((ep) => !ep.workspaceId)
+          : endpoints.filter((ep) => ep.workspaceId === scope);
+    const q = search.trim().toLowerCase();
+    if (!q) return scoped;
+    return scoped.filter(
+      (ep) =>
+        ep.name.toLowerCase().includes(q) ||
+        ep.id.toLowerCase().includes(q) ||
+        (ep.workspaceName?.toLowerCase().includes(q) ?? false),
+    );
+  }, [endpoints, scope, search]);
+
+  const overviewTotals = useMemo(() => {
+    let events = 0;
+    let openAlerts = 0;
+    let activeRetries = 0;
+    for (const ep of visibleEndpoints) {
+      events += ep.stats?.eventCount ?? 0;
+      openAlerts += ep.stats?.unacknowledgedAlertCount ?? 0;
+      activeRetries += ep.stats?.activeRetryCount ?? 0;
+    }
+    return { events, openAlerts, activeRetries };
+  }, [visibleEndpoints]);
 
   const canCreateInScope = !activeWorkspace || activeWorkspace.role !== "viewer";
 
@@ -329,9 +361,41 @@ export function DashboardPage() {
           </p>
         )}
 
+        <div className="mt-6 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-center">
+          <div className="relative max-w-sm">
+            <Search className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search endpoints by name, ID, or workspace…"
+              className="pl-9"
+            />
+          </div>
+          <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
+            <span>
+              <strong className="font-mono text-foreground">{visibleEndpoints.length}</strong> endpoints
+            </span>
+            <span>
+              <strong className="font-mono text-foreground">{overviewTotals.events}</strong> captured events
+            </span>
+            <span>
+              <strong className={`font-mono ${overviewTotals.openAlerts > 0 ? "text-destructive" : "text-foreground"}`}>
+                {overviewTotals.openAlerts}
+              </strong>{" "}
+              open alerts
+            </span>
+            <span>
+              <strong className={`font-mono ${overviewTotals.activeRetries > 0 ? "text-warn" : "text-foreground"}`}>
+                {overviewTotals.activeRetries}
+              </strong>{" "}
+              active retries
+            </span>
+          </div>
+        </div>
+
         {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
 
-        <ul className="mt-6 divide-y overflow-hidden rounded-2xl border">
+        <ul className="mt-4 divide-y overflow-hidden rounded-2xl border">
           {ready && visibleEndpoints.length === 0 && (
             <li className="bg-card px-4 py-6 text-sm text-muted-foreground">No endpoints in this view yet.</li>
           )}
@@ -339,8 +403,10 @@ export function DashboardPage() {
             <EndpointRow
               key={endpoint.id}
               endpoint={endpoint}
+              now={now}
               onRename={rename}
               onDelete={remove}
+              onAnalytics={() => setAnalyticsTarget(endpoint)}
               onTransfer={() => setTransferTarget(endpoint)}
             />
           ))}
@@ -407,6 +473,15 @@ export function DashboardPage() {
         />
       )}
 
+      {analyticsTarget && (
+        <AnalyticsDialog
+          open={Boolean(analyticsTarget)}
+          onOpenChange={(open) => !open && setAnalyticsTarget(null)}
+          endpointId={analyticsTarget.id}
+          token={null}
+        />
+      )}
+
       <GlobalAlertsDialog
         open={alertsOpen}
         onOpenChange={setAlertsOpen}
@@ -423,19 +498,24 @@ export function DashboardPage() {
 
 function EndpointRow({
   endpoint,
+  now,
   onRename,
   onDelete,
+  onAnalytics,
   onTransfer,
 }: {
   endpoint: EndpointView;
+  now: number;
   onRename: (endpoint: EndpointView, name: string) => Promise<void>;
   onDelete: (endpoint: EndpointView) => Promise<void>;
+  onAnalytics: () => void;
   onTransfer: () => void;
 }) {
   const [name, setName] = useState(endpoint.name);
   const url = typeof window === "undefined" ? endpoint.hookPath : `${window.location.origin}${endpoint.hookPath}`;
   const canManage = endpoint.role === "owner" || endpoint.role === "admin";
   const isOwner = endpoint.role === "owner";
+  const stats = endpoint.stats;
 
   useEffect(() => {
     setName(endpoint.name);
@@ -465,10 +545,45 @@ function EndpointRow({
           <span className="rounded-full border px-2 py-0.5 text-[11px] text-muted-foreground">
             {endpoint.workspaceName ? `${endpoint.workspaceName} · ${endpoint.role}` : "Personal"}
           </span>
+          {endpoint.signingProvider && (
+            <span className="rounded-full border px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+              {endpoint.signingProvider}
+            </span>
+          )}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+          <span>
+            <span className="font-mono text-foreground">{stats?.eventCount ?? 0}</span> events
+          </span>
+          <span>
+            {stats?.lastEventAt ? `Last delivery ${formatRelative(stats.lastEventAt, now)}` : "No deliveries yet"}
+          </span>
+          {(stats?.failedVerificationCount ?? 0) > 0 && (
+            <span className="inline-flex items-center gap-1 text-destructive">
+              <ShieldAlert className="size-3.5" />
+              {stats?.failedVerificationCount} invalid sig{stats?.failedVerificationCount === 1 ? "" : "s"}
+            </span>
+          )}
+          {(stats?.unacknowledgedAlertCount ?? 0) > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-destructive/15 px-2 py-0.5 text-[11px] text-destructive">
+              <Bell className="size-3" />
+              {stats?.unacknowledgedAlertCount} open alert{stats?.unacknowledgedAlertCount === 1 ? "" : "s"}
+            </span>
+          )}
+          {(stats?.activeRetryCount ?? 0) > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-warn/15 px-2 py-0.5 text-[11px] text-warn">
+              <RotateCw className="size-3" />
+              {stats?.activeRetryCount} retrying
+            </span>
+          )}
         </div>
       </div>
       <div className="flex flex-wrap gap-2">
         <CopyButton value={url} label="Copy URL" />
+        <Button variant="outline" size="sm" onClick={onAnalytics}>
+          <BarChart3 className="size-3.5" />
+          Analytics
+        </Button>
         <Link
           href={`/inbox/${endpoint.id}`}
           className="inline-flex h-7 items-center rounded-lg border px-2.5 text-sm hover:bg-muted"

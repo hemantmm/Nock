@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 import { pathToFileURL } from "node:url";
+import { createEndpoint, listEndpoints } from "./api.js";
 import { HELP, parseArgs } from "./args.js";
-import { configDir, loadCredentials } from "./config.js";
-import { loginWithPassword, persistLogin } from "./login.js";
-import { listen, replayEvent } from "./session.js";
+import { configDir, loadCredentials, removeCredentials } from "./config.js";
+import { loginWithPassword, persistLogin, promptPassword, promptText } from "./login.js";
+import { formatEndpointsList } from "./output.js";
+import { listen, replayEvent, tail } from "./session.js";
 import { resolveForwardBase } from "./target.js";
 
 const DEFAULT_SERVER = "http://localhost:4317";
@@ -22,14 +24,21 @@ export async function main(argv: string[]): Promise<number> {
     return 0;
   }
   const server = (parsed.server || process.env.HOOKTRACE_URL || DEFAULT_SERVER).replace(/\/+$/, "");
+
   if (parsed.command === "login") {
     try {
       const dir = configDir();
       if (parsed.token) {
         persistLogin({ server, token: parsed.token, email: parsed.email }, dir);
       } else {
-        const email = parsed.email || process.env.HOOKTRACE_EMAIL || "";
-        const password = parsed.password || process.env.HOOKTRACE_PASSWORD || "";
+        let email = parsed.email || process.env.HOOKTRACE_EMAIL || "";
+        let password = parsed.password || process.env.HOOKTRACE_PASSWORD || "";
+        if (!email && process.stdin.isTTY) {
+          email = await promptText("Email: ");
+        }
+        if (!password && process.stdin.isTTY) {
+          password = await promptPassword("Password: ");
+        }
         if (!email || !password) {
           console.error("Pass --email and --password, or --token from account settings.");
           return 1;
@@ -44,12 +53,69 @@ export async function main(argv: string[]): Promise<number> {
       return 1;
     }
   }
+
+  if (parsed.command === "logout") {
+    const removed = removeCredentials(parsed.server ? server : undefined, configDir());
+    if (parsed.json) {
+      console.log(JSON.stringify({ loggedOut: removed }));
+    } else if (removed) {
+      console.log("Removed saved HookTrace credentials.");
+    } else {
+      console.log("No matching saved credentials found.");
+    }
+    return 0;
+  }
+
   const token = parsed.token || process.env.HOOKTRACE_TOKEN || loadCredentials(server)?.token || "";
   if (!token) {
-    console.error("Missing owner token. Pass --token, set HOOKTRACE_TOKEN, or use an inbox URL ending in #t=<token>.");
-    console.error("Copy the token from the inbox settings. It is the only key that can read the endpoint.");
+    console.error("Missing token. Run hooktrace login, pass --token, set HOOKTRACE_TOKEN, or use an inbox URL ending in #t=<token>.");
     return 1;
   }
+
+  if (parsed.command === "endpoints") {
+    try {
+      if (parsed.subcommand === "list") {
+        const endpoints = await listEndpoints(server, token, parsed.workspaceId);
+        console.log(formatEndpointsList(endpoints, parsed.json));
+        return 0;
+      }
+      const created = await createEndpoint(server, token, {
+        name: parsed.name,
+        workspaceId: parsed.workspaceId,
+      });
+      if (parsed.json) {
+        console.log(JSON.stringify(created));
+      } else {
+        console.log(`Created ${created.id} (${created.name})`);
+        console.log(`Ingest URL:  ${server}${created.hookPath}`);
+        console.log(`Inbox URL:   ${server}/inbox/${created.id}#t=${created.token}`);
+        console.log(`Owner token: ${created.token}`);
+      }
+      return 0;
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "Endpoint command failed.");
+      return 1;
+    }
+  }
+
+  if (parsed.command === "tail") {
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+    await tail(
+      {
+        server,
+        token,
+        endpointId: parsed.endpointId,
+        json: parsed.json,
+        from: parsed.from,
+      },
+      controller.signal,
+    );
+    return 0;
+  }
+
   let forwardBase: string;
   try {
     forwardBase = resolveForwardBase({ forward: parsed.forward, port: parsed.port, path: parsed.path });

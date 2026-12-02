@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, Bell, Radio, RotateCw, Settings } from "lucide-react";
+import { ArrowLeft, BarChart3, Bell, Radio, RotateCw, Settings } from "lucide-react";
 import { Mark } from "@/components/brand";
 import { CopyButton } from "@/components/copy-button";
+import { AnalyticsDialog } from "@/components/inbox/analytics-dialog";
 import { EventDetail } from "@/components/inbox/event-detail";
 import { AlertsDialog } from "@/components/inbox/alerts-dialog";
 import { SettingsDialog } from "@/components/inbox/settings-dialog";
@@ -69,6 +70,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
   const [reveal, setReveal] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [analyticsOpen, setAnalyticsOpen] = useState(false);
   const [schedulesOpen, setSchedulesOpen] = useState(false);
   const [alertCount, setAlertCount] = useState(0);
   const [activeScheduleCount, setActiveScheduleCount] = useState(0);
@@ -474,6 +476,10 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
             </span>
           )}
         </Button>
+        <Button type="button" variant="outline" size="sm" onClick={() => setAnalyticsOpen(true)}>
+          <BarChart3 />
+          <span className="hidden sm:inline">Analytics</span>
+        </Button>
         <Button type="button" variant="outline" size="icon" className="relative" onClick={() => setAlertsOpen(true)} aria-label={alertCount ? `Alerts, ${alertCount} unread` : "Alerts"}>
           <Bell />
           {alertCount > 0 && <span className="absolute -right-1 -top-1 flex min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] leading-4 text-destructive-foreground">{alertCount > 99 ? "99+" : alertCount}</span>}
@@ -670,6 +676,15 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
             if (token) saveEndpoint({ id: saved.id, token, name: saved.name, createdAt: saved.createdAt });
             void loadList(token);
           }}
+        />
+      )}
+
+      {endpoint && (token || session) && (
+        <AnalyticsDialog
+          open={analyticsOpen}
+          onOpenChange={setAnalyticsOpen}
+          endpointId={endpointId}
+          token={token}
         />
       )}
 

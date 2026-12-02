@@ -18,6 +18,9 @@ export function AccountHeader({ email }: { email?: string | null }) {
         <Link href="/dashboard" className="text-muted-foreground hover:text-foreground">
           Endpoints
         </Link>
+        <Link href="/docs" className="text-muted-foreground hover:text-foreground">
+          Docs
+        </Link>
         <Link href="/settings" className="text-muted-foreground hover:text-foreground">
           Account
         </Link>

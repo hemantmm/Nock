@@ -72,6 +72,9 @@ export function LandingPage() {
           <a href="#failures" className="hidden text-sm text-muted-foreground hover:text-foreground sm:inline">
             Signature failures
           </a>
+          <Link href="/docs" className="text-sm text-muted-foreground hover:text-foreground">
+            Docs
+          </Link>
           {signedIn ? (
             <Link href="/dashboard" className="text-sm text-muted-foreground hover:text-foreground">
               Endpoints

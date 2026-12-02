@@ -6,7 +6,7 @@ import { prisma } from "./db";
 import { HttpError } from "./http";
 import { isProvider, isSigningEncoding } from "./providers";
 import { decryptSecret, encryptSecret, secretPreview } from "./secrets";
-import type { BackoffStrategy, EndpointView, ProviderId, SigningEncoding, WorkspaceRole } from "./types";
+import type { BackoffStrategy, EndpointStats, EndpointView, ProviderId, SigningEncoding, WorkspaceRole } from "./types";
 import { hasWorkspacePermission, normalizeWorkspaceRole, requireWorkspaceMember } from "./workspaces";
 
 export type EndpointPermission = "read" | "operate" | "manage" | "owner";
@@ -173,7 +173,8 @@ export async function authorizeEndpointWithRole(
 export async function listOwnedEndpoints(
   userId: string,
   workspaceId?: string | null,
-): Promise<Array<{ endpoint: Endpoint; workspaceName: string | null; role: WorkspaceRole }>> {
+): Promise<Array<{ endpoint: Endpoint; workspaceName: string | null; role: WorkspaceRole; stats: EndpointStats }>> {
+  let items: Array<{ endpoint: Endpoint; workspaceName: string | null; role: WorkspaceRole }>;
   if (workspaceId) {
     const access = await requireWorkspaceMember(userId, workspaceId, "viewer");
     if (!access) throw new HttpError(404, "Workspace not found.");
@@ -181,45 +182,113 @@ export async function listOwnedEndpoints(
       where: { workspaceId },
       orderBy: { createdAt: "desc" },
     });
-    return rows.map((endpoint) => ({
+    items = rows.map((endpoint) => ({
       endpoint,
       workspaceName: access.workspace.name,
       role: access.role,
     }));
-  }
-
-  const [personal, memberships] = await Promise.all([
-    prisma.endpoint.findMany({
-      where: { userId, workspaceId: null },
-      orderBy: { createdAt: "desc" },
-    }),
-    prisma.workspaceMember.findMany({
-      where: { userId },
-      include: {
-        workspace: {
-          include: {
-            endpoints: { orderBy: { createdAt: "desc" } },
+  } else {
+    const [personal, memberships] = await Promise.all([
+      prisma.endpoint.findMany({
+        where: { userId, workspaceId: null },
+        orderBy: { createdAt: "desc" },
+      }),
+      prisma.workspaceMember.findMany({
+        where: { userId },
+        include: {
+          workspace: {
+            include: {
+              endpoints: { orderBy: { createdAt: "desc" } },
+            },
           },
         },
-      },
+      }),
+    ]);
+
+    items = personal.map((endpoint) => ({ endpoint, workspaceName: null, role: "owner" as WorkspaceRole }));
+    for (const membership of memberships) {
+      const role = normalizeWorkspaceRole(membership.role);
+      for (const endpoint of membership.workspace.endpoints) {
+        items.push({
+          endpoint,
+          workspaceName: membership.workspace.name,
+          role,
+        });
+      }
+    }
+    items.sort((a, b) => b.endpoint.createdAt.getTime() - a.endpoint.createdAt.getTime());
+  }
+
+  const endpointIds = items.map((item) => item.endpoint.id);
+  const statsMap = await loadEndpointStats(endpointIds);
+  return items.map((item) => ({
+    ...item,
+    stats: statsMap.get(item.endpoint.id) ?? emptyStats(),
+  }));
+}
+
+function emptyStats(): EndpointStats {
+  return {
+    eventCount: 0,
+    lastEventAt: null,
+    unacknowledgedAlertCount: 0,
+    activeRetryCount: 0,
+    failedVerificationCount: 0,
+  };
+}
+
+async function loadEndpointStats(endpointIds: string[]): Promise<Map<string, EndpointStats>> {
+  const map = new Map<string, EndpointStats>();
+  if (endpointIds.length === 0) return map;
+
+  const [eventAgg, invalidAgg, alertAgg, retryAgg] = await Promise.all([
+    prisma.event.groupBy({
+      by: ["endpointId"],
+      where: { endpointId: { in: endpointIds } },
+      _count: { _all: true },
+      _max: { createdAt: true },
+    }),
+    prisma.event.groupBy({
+      by: ["endpointId"],
+      where: { endpointId: { in: endpointIds }, verificationStatus: "invalid" },
+      _count: { _all: true },
+    }),
+    prisma.alert.groupBy({
+      by: ["endpointId"],
+      where: { endpointId: { in: endpointIds }, acknowledgedAt: null },
+      _count: { _all: true },
+    }),
+    prisma.replaySchedule.groupBy({
+      by: ["endpointId"],
+      where: { endpointId: { in: endpointIds }, status: { in: ["pending", "running"] } },
+      _count: { _all: true },
     }),
   ]);
 
-  const combined: Array<{ endpoint: Endpoint; workspaceName: string | null; role: WorkspaceRole }> = [
-    ...personal.map((endpoint) => ({ endpoint, workspaceName: null, role: "owner" as WorkspaceRole })),
-  ];
-  for (const membership of memberships) {
-    const role = normalizeWorkspaceRole(membership.role);
-    for (const endpoint of membership.workspace.endpoints) {
-      combined.push({
-        endpoint,
-        workspaceName: membership.workspace.name,
-        role,
-      });
+  const ensure = (id: string) => {
+    let existing = map.get(id);
+    if (!existing) {
+      existing = emptyStats();
+      map.set(id, existing);
     }
+    return existing;
+  };
+
+  for (const row of eventAgg) {
+    const entry = ensure(row.endpointId);
+    entry.eventCount = row._count._all;
+    entry.lastEventAt = row._max.createdAt?.toISOString() ?? null;
   }
-  combined.sort((a, b) => b.endpoint.createdAt.getTime() - a.endpoint.createdAt.getTime());
-  return combined;
+  for (const row of invalidAgg) {
+    ensure(row.endpointId).failedVerificationCount = row._count._all;
+  }
+  for (const row of alertAgg) {
+    ensure(row.endpointId).unacknowledgedAlertCount = row._count._all;
+  }
+  for (const row of retryAgg) {
+    ensure(row.endpointId).activeRetryCount = row._count._all;
+  }
+  return map;
 }
 
 export async function claimEndpoint(userId: string, endpointId: string, ownerToken: string): Promise<Endpoint> {
@@ -362,7 +431,7 @@ export function signingSettingsChanged(update: EndpointUpdate): boolean {
 
 export function presentEndpoint(
   endpoint: Endpoint,
-  options?: { includeSecret?: boolean; workspaceName?: string | null; role?: WorkspaceRole },
+  options?: { includeSecret?: boolean; workspaceName?: string | null; role?: WorkspaceRole; stats?: EndpointStats },
 ): EndpointView & {
   signingSecret?: string | null;
 } {
@@ -413,6 +482,7 @@ export function presentEndpoint(
     retryInitialDelaySeconds: endpoint.retryInitialDelaySeconds,
     retryMaxDelaySeconds: endpoint.retryMaxDelaySeconds,
     createdAt: endpoint.createdAt.toISOString(),
+    ...(options?.stats ? { stats: options.stats } : {}),
     ...(options?.includeSecret ? { signingSecret } : {}),
   };
 }

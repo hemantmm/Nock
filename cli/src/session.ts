@@ -1,7 +1,7 @@
 import { fetchEvent, fetchEventById, reportForward } from "./api.js";
 import { createSseParser, nextBackoff } from "./sse.js";
 import { forwardRequest } from "./forward.js";
-import { formatEvent, type PrintedEvent } from "./output.js";
+import { formatEvent, formatTailedEvent, type PrintedEvent, type TailedEvent } from "./output.js";
 import { localTargetUrl } from "./target.js";
 import type { CapturedEvent } from "./target.js";
 
@@ -15,6 +15,31 @@ export type SessionOptions = {
   write?: (line: string) => void;
   writeErr?: (line: string) => void;
   onReady?: () => void;
+};
+
+export type TailOptions = {
+  server: string;
+  token: string;
+  endpointId: string;
+  json: boolean;
+  from: string | null;
+  write?: (line: string) => void;
+  writeErr?: (line: string) => void;
+  onReady?: () => void;
+};
+
+type StreamEventSummary = {
+  id: string;
+  method: string;
+  path: string;
+  bodySize: number;
+  createdAt: string;
+  verification: {
+    status: "valid" | "invalid";
+    provider: string;
+    reason: string;
+    summary: string;
+  } | null;
 };
 
 export async function deliver(event: CapturedEvent, options: SessionOptions): Promise<PrintedEvent> {
@@ -66,6 +91,45 @@ export async function replayEvent(eventId: string, options: SessionOptions): Pro
 }
 
 export async function listen(options: SessionOptions, signal: AbortSignal): Promise<void> {
+  await runSseLoop(
+    options,
+    `Forwarding ${options.endpointId} to ${options.forwardBase}`,
+    async (eventId) => {
+      const event = await fetchEvent(options.server, options.token, options.endpointId, eventId);
+      await deliver(event, options);
+    },
+    signal,
+  );
+}
+
+export async function tail(options: TailOptions, signal: AbortSignal): Promise<void> {
+  await runSseLoop(
+    options,
+    `Tailing ${options.endpointId}`,
+    async (eventId, summary) => {
+      const printed: TailedEvent = {
+        id: eventId,
+        time: summary.createdAt || new Date().toISOString(),
+        method: summary.method,
+        path: summary.path,
+        bodySize: summary.bodySize ?? 0,
+        provider: summary.verification?.provider ?? null,
+        verification: summary.verification?.status ?? "unchecked",
+        reason: summary.verification?.reason ?? null,
+        summary: summary.verification?.summary ?? null,
+      };
+      (options.write ?? ((line) => console.log(line)))(formatTailedEvent(printed, options.json));
+    },
+    signal,
+  );
+}
+
+async function runSseLoop(
+  options: Pick<SessionOptions, "server" | "token" | "endpointId" | "json" | "from" | "write" | "writeErr" | "onReady">,
+  banner: string,
+  onEvent: (eventId: string, summary: StreamEventSummary) => Promise<void>,
+  signal: AbortSignal,
+): Promise<void> {
   let cursor = options.from;
   let delay = 0;
   let announced = false;
@@ -77,19 +141,24 @@ export async function listen(options: SessionOptions, signal: AbortSignal): Prom
       if (signal.aborted) break;
     }
     try {
-      await streamOnce(options, cursor, signal, (eventId) => {
-        cursor = eventId;
-      }, () => {
-        if (!announced) {
-          announced = true;
-          options.onReady?.();
-          if (!options.json) {
-            (options.write ?? console.log)(
-              `Forwarding ${options.endpointId} to ${options.forwardBase}`,
-            );
+      await streamOnce(
+        options,
+        cursor,
+        signal,
+        (eventId) => {
+          cursor = eventId;
+        },
+        () => {
+          if (!announced) {
+            announced = true;
+            options.onReady?.();
+            if (!options.json) {
+              (options.write ?? console.log)(banner);
+            }
           }
-        }
-      });
+        },
+        onEvent,
+      );
       delay = 500;
     } catch (error) {
       if (signal.aborted || error instanceof FatalStreamError) {
@@ -104,11 +173,12 @@ export async function listen(options: SessionOptions, signal: AbortSignal): Prom
 }
 
 async function streamOnce(
-  options: SessionOptions,
+  options: Pick<SessionOptions, "server" | "token" | "endpointId" | "writeErr">,
   cursor: string | null,
   signal: AbortSignal,
   onEventId: (id: string) => void,
   onReady: () => void,
+  onEvent: (eventId: string, summary: StreamEventSummary) => Promise<void>,
 ): Promise<void> {
   const headers: Record<string, string> = {
     authorization: `Bearer ${options.token}`,
@@ -129,7 +199,7 @@ async function streamOnce(
   const seen = new Set<string>();
   let chain = Promise.resolve();
   const parser = createSseParser((message) => {
-    let payload: { type?: string; event?: { id?: string }; latestEventId?: string | null };
+    let payload: { type?: string; event?: StreamEventSummary; latestEventId?: string | null };
     try {
       payload = JSON.parse(message.data) as typeof payload;
     } catch {
@@ -144,19 +214,19 @@ async function streamOnce(
       return;
     }
     if (payload.type !== "event" || !payload.event?.id) return;
-    const eventId = message.id || payload.event.id;
+    const summary = payload.event;
+    const eventId = message.id || summary.id;
     if (seen.has(eventId)) return;
     seen.add(eventId);
-    chain = chain.then(() => handle(eventId));
+    chain = chain.then(() => handle(eventId, summary));
   });
 
-  const handle = async (eventId: string) => {
+  const handle = async (eventId: string, summary: StreamEventSummary) => {
     try {
-      const event = await fetchEvent(options.server, options.token, options.endpointId, eventId);
-      await deliver(event, options);
+      await onEvent(eventId, summary);
       onEventId(eventId);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not forward the event.";
+      const message = error instanceof Error ? error.message : "Could not process the event.";
       (options.writeErr ?? ((line: string) => console.error(line)))(`${eventId}: ${message}`);
     }
   };
