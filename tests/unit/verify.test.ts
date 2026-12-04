@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import { verifyGithub } from "../../src/lib/verify/github";
 import { verifyHmac } from "../../src/lib/verify/hmac";
 import { verifyRazorpay } from "../../src/lib/verify/razorpay";
+import { verifyShopify } from "../../src/lib/verify/shopify";
+import { verifySlack } from "../../src/lib/verify/slack";
 import { verifyStripe } from "../../src/lib/verify/stripe";
+import { verifySvix } from "../../src/lib/verify/svix";
 
 const STRIPE_SECRET = "whsec_test_secret";
 const STRIPE_PAYLOAD = JSON.stringify({ id: "evt_test_webhook", object: "event" }, null, 2);
@@ -356,5 +359,80 @@ describe("generic HMAC-SHA256", () => {
       now: new Date(timestamp * 1000),
     });
     expect(result.status).toBe("valid");
+  });
+});
+
+describe("Shopify, Slack, and Svix mismatch diagnosis", () => {
+  it("diagnoses re-serialized JSON for Shopify", () => {
+    const compact = JSON.stringify({ id: 1, topic: "orders/create" });
+    const pretty = JSON.stringify(JSON.parse(compact), null, 2);
+    const secret = "shpss_test_secret";
+    const sig = createHmac("sha256", secret).update(compact).digest("base64");
+    const result = verifyShopify({
+      body: Buffer.from(pretty),
+      headers: [{ name: "X-Shopify-Hmac-SHA256", value: sig }],
+      secret,
+    });
+    expect(result.status).toBe("invalid");
+    expect(result.reason).toBe("encoding_mismatch");
+    expect(result.summary).toMatch(/re-serialized/i);
+  });
+
+  it("diagnoses re-serialized JSON and stale timestamps for Slack", () => {
+    const compact = JSON.stringify({ type: "event_callback" });
+    const pretty = JSON.stringify(JSON.parse(compact), null, 2);
+    const secret = "slack_test_secret";
+    const ts = 1_700_000_000;
+    const sig = createHmac("sha256", secret).update(`v0:${ts}:${compact}`).digest("hex");
+
+    const modified = verifySlack({
+      body: Buffer.from(pretty),
+      headers: [
+        { name: "X-Slack-Request-Timestamp", value: String(ts) },
+        { name: "X-Slack-Signature", value: `v0=${sig}` },
+      ],
+      secret,
+      toleranceSeconds: 300,
+      now: new Date(ts * 1000),
+    });
+    expect(modified.status).toBe("invalid");
+    expect(modified.reason).toBe("encoding_mismatch");
+
+    const stale = verifySlack({
+      body: Buffer.from(compact),
+      headers: [
+        { name: "X-Slack-Request-Timestamp", value: String(ts) },
+        { name: "X-Slack-Signature", value: `v0=${sig}` },
+      ],
+      secret,
+      toleranceSeconds: 300,
+      now: new Date((ts + 900) * 1000),
+    });
+    expect(stale.status).toBe("invalid");
+    expect(stale.reason).toBe("timestamp_out_of_tolerance");
+  });
+
+  it("diagnoses re-serialized JSON for Svix", () => {
+    const compact = JSON.stringify({ type: "webhook.sample" });
+    const pretty = JSON.stringify(JSON.parse(compact), null, 2);
+    const rawKey = Buffer.from("hooktrace-demo-secret-01", "utf8");
+    const secret = `whsec_${rawKey.toString("base64")}`;
+    const ts = 1_700_000_000;
+    const id = "msg_test";
+    const sig = createHmac("sha256", rawKey).update(`${id}.${ts}.${compact}`).digest("base64");
+
+    const result = verifySvix({
+      body: Buffer.from(pretty),
+      headers: [
+        { name: "svix-id", value: id },
+        { name: "svix-timestamp", value: String(ts) },
+        { name: "svix-signature", value: `v1,${sig}` },
+      ],
+      secret,
+      toleranceSeconds: 300,
+      now: new Date(ts * 1000),
+    });
+    expect(result.status).toBe("invalid");
+    expect(result.reason).toBe("encoding_mismatch");
   });
 });

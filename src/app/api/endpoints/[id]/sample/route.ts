@@ -21,7 +21,7 @@ export async function POST(req: Request, context: RouteContext): Promise<Respons
       });
     }
     const body = parseSchema(sampleSchema, await readJson(req));
-    const result = await sendSample(endpoint, body.provider);
+    const result = await sendSample(endpoint, body.provider, body.scenario);
     return json(result, 201);
   } catch (error) {
     return errorResponse(error);

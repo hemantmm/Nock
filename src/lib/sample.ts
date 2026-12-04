@@ -2,7 +2,7 @@ import { createHmac } from "node:crypto";
 import type { Endpoint } from "@prisma/client";
 import { captureRequest } from "./capture";
 import { signingSecretOf } from "./endpoints";
-import type { HeaderPair } from "./types";
+import type { HeaderPair, SampleProvider, SampleScenario } from "./types";
 
 const STRIPE_BODY = JSON.stringify({
   id: "evt_hooktrace_sample",
@@ -31,18 +31,41 @@ const RAZORPAY_BODY = JSON.stringify({
   payload: { payment: { entity: { id: "pay_hooktrace_sample", amount: 50000, currency: "INR" } } },
 });
 
-export async function sendSample(endpoint: Endpoint, provider: "plain" | "stripe" | "github" | "razorpay" | "shopify" | "slack" | "svix") {
-  const secret = signingSecretOf(endpoint).secret;
-  const headers: HeaderPair[] = [{ name: "content-type", value: "application/json" }, { name: "user-agent", value: "HookTrace-Sample" }];
+function wrongSecretFor(provider: SampleProvider, savedSecret: string): string {
+  if (provider === "svix") {
+    const candidate = "whsec_d3Jvbmctc2VjcmV0LWZvci1kZW1vLTAx";
+    return savedSecret === candidate ? "whsec_YW5vdGhlci13cm9uZy1zZWNyZXQtMDI=" : candidate;
+  }
+  return savedSecret === "whsec_wrong_demo_secret" ? "whsec_other_wrong_demo_secret" : "whsec_wrong_demo_secret";
+}
+
+export async function sendSample(
+  endpoint: Endpoint,
+  provider: SampleProvider,
+  scenario: SampleScenario = "valid",
+) {
+  const savedSecret = signingSecretOf(endpoint).secret;
+  const secret = savedSecret
+    ? scenario === "wrong_secret"
+      ? wrongSecretFor(provider, savedSecret)
+      : savedSecret
+    : null;
+  const nowSec = Math.floor(Date.now() / 1000);
+  const timestampSec =
+    scenario === "timestamp_expired" ? nowSec - Math.max(endpoint.toleranceSeconds + 600, 900) : nowSec;
+
+  const headers: HeaderPair[] = [
+    { name: "content-type", value: "application/json" },
+    { name: "user-agent", value: "HookTrace-Sample" },
+  ];
   let body = '{"hello":"hooktrace"}';
   let signed = false;
 
   if (provider === "stripe") {
     body = STRIPE_BODY;
     if (secret) {
-      const timestamp = Math.floor(Date.now() / 1000);
-      const digest = createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex");
-      headers.push({ name: "stripe-signature", value: `t=${timestamp},v1=${digest}` });
+      const digest = createHmac("sha256", secret).update(`${timestampSec}.${body}`).digest("hex");
+      headers.push({ name: "stripe-signature", value: `t=${timestampSec},v1=${digest}` });
       signed = true;
     }
   } else if (provider === "github") {
@@ -63,15 +86,15 @@ export async function sendSample(endpoint: Endpoint, provider: "plain" | "stripe
     }
   } else if (provider === "shopify") {
     body = JSON.stringify({ id: 820982911946154500, email: "hooktrace@example.com", topic: "orders/create" });
+    headers.push({ name: "x-shopify-topic", value: "orders/create" });
     if (secret) {
       headers.push({ name: "x-shopify-hmac-sha256", value: createHmac("sha256", secret).update(body).digest("base64") });
-      headers.push({ name: "x-shopify-topic", value: "orders/create" });
       signed = true;
     }
   } else if (provider === "slack") {
     body = JSON.stringify({ type: "event_callback", event: { type: "message", text: "Hello from HookTrace" } });
     if (secret) {
-      const timestamp = String(Math.floor(Date.now() / 1000));
+      const timestamp = String(timestampSec);
       const digest = createHmac("sha256", secret).update(`v0:${timestamp}:${body}`).digest("hex");
       headers.push({ name: "x-slack-request-timestamp", value: timestamp });
       headers.push({ name: "x-slack-signature", value: `v0=${digest}` });
@@ -83,7 +106,7 @@ export async function sendSample(endpoint: Endpoint, provider: "plain" | "stripe
     const key = Buffer.from(keyText, "base64");
     if (secret?.startsWith("whsec_") && key.length > 0) {
       const id = "msg_hooktrace_sample";
-      const timestamp = String(Math.floor(Date.now() / 1000));
+      const timestamp = String(timestampSec);
       const digest = createHmac("sha256", key).update(`${id}.${timestamp}.${body}`).digest("base64");
       headers.push({ name: "svix-id", value: id });
       headers.push({ name: "svix-timestamp", value: timestamp });
@@ -92,7 +115,9 @@ export async function sendSample(endpoint: Endpoint, provider: "plain" | "stripe
     }
   }
 
-  const bytes = Buffer.from(body, "utf8");
+  const deliveredBody =
+    scenario === "body_modified" && provider !== "plain" ? JSON.stringify(JSON.parse(body), null, 2) : body;
+  const bytes = Buffer.from(deliveredBody, "utf8");
   const event = await captureRequest({
     endpoint,
     method: "POST",
@@ -104,5 +129,10 @@ export async function sendSample(endpoint: Endpoint, provider: "plain" | "stripe
     contentType: "application/json",
     sourceIp: "sample",
   });
-  return { eventId: event.id, signed };
+  return {
+    eventId: event.id,
+    signed,
+    scenario,
+    verificationStatus: event.verificationStatus,
+  };
 }

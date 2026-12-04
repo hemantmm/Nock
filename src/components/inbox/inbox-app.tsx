@@ -8,6 +8,7 @@ import { CopyButton } from "@/components/copy-button";
 import { AnalyticsDialog } from "@/components/inbox/analytics-dialog";
 import { EventDetail } from "@/components/inbox/event-detail";
 import { AlertsDialog } from "@/components/inbox/alerts-dialog";
+import { FirstRunDemoBar, FirstRunGuide } from "@/components/inbox/first-run-guide";
 import { SettingsDialog } from "@/components/inbox/settings-dialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -34,11 +35,14 @@ import { toCurl } from "@/lib/curl";
 import { parseHeaderLines } from "@/lib/headers";
 import { formatAbsolute, formatRelative } from "@/lib/format";
 import type { LiveMessage } from "@/lib/live";
+import { getProviderDemo, isSignedSampleProvider } from "@/lib/providers";
 import type {
   EndpointView,
   EventDetail as EventDetailType,
   EventSummary,
   ReplayScheduleView,
+  SampleScenario,
+  SignedSampleProvider,
 } from "@/lib/types";
 
 const METHODS = ["ALL", "POST", "GET", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] as const;
@@ -88,6 +92,12 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
   const [status, setStatus] = useState("");
   const [range, setRange] = useState("24h");
   const [now, setNow] = useState(() => Date.now());
+  const [demoProvider, setDemoProvider] = useState<SignedSampleProvider>("stripe");
+  const [failureScenario, setFailureScenario] = useState<Exclude<SampleScenario, "valid">>("body_modified");
+  const [demoBusy, setDemoBusy] = useState<SampleScenario | null>(null);
+  const [demoError, setDemoError] = useState("");
+  const [demoActive, setDemoActive] = useState(false);
+  const demoInitRef = useRef(false);
   const followRef = useRef(true);
   const selectedRef = useRef<string | null>(null);
 
@@ -155,7 +165,11 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
       );
       setListError("");
       setNextCursor(page.nextCursor);
-      setEvents((current) => (cursor ? [...current, ...page.events] : page.events));
+      setEvents((current) => {
+        const next = cursor ? [...current, ...page.events] : page.events;
+        if (next.some((item) => item.sourceIp !== "sample")) setDemoActive(false);
+        return next;
+      });
       if (!cursor) {
         setSelectedId((current) => {
           if (followRef.current) return page.events[0]?.id ?? null;
@@ -181,6 +195,10 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
         const view = await api<EndpointView>(`/api/endpoints/${endpointId}`, token);
         if (cancelled) return;
         setEndpoint(view);
+        if (!demoInitRef.current && isSignedSampleProvider(view.signingProvider)) {
+          setDemoProvider(view.signingProvider);
+        }
+        demoInitRef.current = true;
         if (token) saveEndpoint({ id: view.id, token, name: view.name, createdAt: view.createdAt });
         await loadList(token);
       } catch (error) {
@@ -355,14 +373,57 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [events, selectedId]);
 
-  async function sendSample(provider: "plain" | "stripe" | "github" | "razorpay" | "shopify" | "slack" | "svix") {
-    if (!token && !session) return;
-    setFollow(true);
-    const result = await api<{ eventId: string }>(`/api/endpoints/${endpointId}/sample`, token, {
-      method: "POST",
-      body: JSON.stringify({ provider }),
-    });
-    setSelectedId(result.eventId);
+  function selectDemoProvider(provider: SignedSampleProvider) {
+    setDemoProvider(provider);
+    setDemoError("");
+    const meta = getProviderDemo(provider);
+    if (failureScenario === "timestamp_expired" && !meta?.supportsTimestamp) {
+      setFailureScenario("body_modified");
+    }
+  }
+
+  async function runGuidedSample(
+    provider: SignedSampleProvider,
+    scenario: SampleScenario,
+    options?: { forceDemoSecret?: boolean },
+  ) {
+    if (!endpoint || (!token && !session)) return;
+    setDemoBusy(scenario);
+    setDemoError("");
+    try {
+      const canManage = endpoint.role === "owner" || endpoint.role === "admin";
+      const needsConfigure =
+        Boolean(options?.forceDemoSecret) ||
+        endpoint.signingProvider !== provider ||
+        !endpoint.hasSigningSecret;
+      if (needsConfigure && canManage) {
+        const meta = getProviderDemo(provider);
+        if (meta) {
+          const updated = await api<EndpointView>(`/api/endpoints/${endpointId}`, token, {
+            method: "PATCH",
+            body: JSON.stringify({
+              signingProvider: provider,
+              signingSecret: meta.testSecret,
+            }),
+          });
+          setEndpoint(updated);
+          if (token) saveEndpoint({ id: updated.id, token, name: updated.name, createdAt: updated.createdAt });
+        }
+      }
+      setFollow(true);
+      const result = await api<{ eventId: string }>(`/api/endpoints/${endpointId}/sample`, token, {
+        method: "POST",
+        body: JSON.stringify({ provider, scenario }),
+      });
+      setDemoProvider(provider);
+      setDemoActive(true);
+      setSelectedId(result.eventId);
+      await loadList(token);
+    } catch (error) {
+      setDemoError(error instanceof Error ? error.message : "Could not send sample request.");
+    } finally {
+      setDemoBusy(null);
+    }
   }
 
   async function sendCustomRequest(event: React.FormEvent<HTMLFormElement>) {
@@ -422,6 +483,11 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
     );
   }
 
+  const hasActiveFilters =
+    method !== "ALL" ||
+    verification !== "all" ||
+    status.trim() !== "" ||
+    debouncedQuery.trim() !== "";
   const hookUrl = endpoint ? `${window.location.origin}${endpoint.hookPath}` : "";
   const sampleCurl = hookUrl
     ? toCurl({
@@ -544,35 +610,55 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
           <div className="min-h-0 flex-1 overflow-auto">
             {loading && events.length === 0 && <p className="p-4 text-sm text-muted-foreground">Loading captured requests…</p>}
             {listError && <p className="p-4 text-sm text-destructive">{listError}</p>}
-            {!loading && events.length === 0 && (
+            {!loading && events.length === 0 && hasActiveFilters && (
               <div className="space-y-3 p-4 text-sm">
-                <p className="font-medium">Waiting for the first request.</p>
+                <p className="font-medium">No requests match these filters.</p>
                 <p className="text-muted-foreground">
-                  Send the curl below, or forward new requests to your machine with the CLI. The owner token is in
-                  settings.
+                  Adjust or reset the filters above to see captured deliveries.
                 </p>
-                <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-[11px] leading-relaxed">{`hooktrace listen ${endpointId} --token <owner-token> --forward http://localhost:3000/webhooks`}</pre>
-                <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-[11px] leading-relaxed">{sampleCurl}</pre>
-                {sampleCurl && <CopyButton value={sampleCurl} label="Copy cURL" />}
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" size="sm" variant="outline" onClick={() => void sendSample("stripe")}>
-                    Stripe sample
-                  </Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => void sendSample("github")}>
-                    GitHub sample
-                  </Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => void sendSample("razorpay")}>
-                    Razorpay sample
-                  </Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => void sendSample("shopify")}>
-                    Shopify sample
-                  </Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => void sendSample("slack")}>
-                    Slack sample
-                  </Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => void sendSample("svix")}>
-                    Svix sample
-                  </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setMethod("ALL");
+                    setVerification("all");
+                    setStatus("");
+                    setQuery("");
+                    setDebouncedQuery("");
+                  }}
+                >
+                  Reset filters
+                </Button>
+              </div>
+            )}
+            {!loading && events.length === 0 && !hasActiveFilters && (
+              <div>
+                {endpoint && (
+                  <div className="border-b md:hidden">
+                    <FirstRunGuide
+                      endpoint={endpoint}
+                      selectedProvider={demoProvider}
+                      onSelectProvider={selectDemoProvider}
+                      failureScenario={failureScenario}
+                      onSelectFailureScenario={setFailureScenario}
+                      busyScenario={demoBusy}
+                      error={demoError}
+                      onRunSample={(provider, scenario, options) =>
+                        void runGuidedSample(provider, scenario, options)
+                      }
+                      onOpenSettings={() => setSettingsOpen(true)}
+                    />
+                  </div>
+                )}
+                <div className="space-y-3 p-4 text-sm">
+                  <p className="font-medium">Waiting for the first request.</p>
+                  <p className="text-muted-foreground">
+                    Use the guided demo on the right, send the cURL below, or forward deliveries locally with the CLI.
+                  </p>
+                  <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-[11px] leading-relaxed">{`hooktrace listen ${endpointId} --token <owner-token> --forward http://localhost:3000/webhooks`}</pre>
+                  <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-[11px] leading-relaxed">{sampleCurl}</pre>
+                  {sampleCurl && <CopyButton value={sampleCurl} label="Copy cURL" />}
                 </div>
               </div>
             )}
@@ -632,7 +718,23 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
               </Button>
             </div>
           )}
-          {!selectedId && (
+          {!selectedId && !loading && events.length === 0 && !hasActiveFilters && endpoint ? (
+            <div className="min-h-0 flex-1 overflow-auto">
+              <FirstRunGuide
+                endpoint={endpoint}
+                selectedProvider={demoProvider}
+                onSelectProvider={selectDemoProvider}
+                failureScenario={failureScenario}
+                onSelectFailureScenario={setFailureScenario}
+                busyScenario={demoBusy}
+                error={demoError}
+                onRunSample={(provider, scenario, options) =>
+                  void runGuidedSample(provider, scenario, options)
+                }
+                onOpenSettings={() => setSettingsOpen(true)}
+              />
+            </div>
+          ) : !selectedId && (
             <div className="m-auto max-w-md p-8 text-center">
               <p className="font-display text-2xl">Nothing selected</p>
               <p className="mt-2 text-sm text-muted-foreground">New requests show up here while this page is open.</p>
@@ -640,18 +742,37 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
           )}
           {detailError && <p className="p-6 text-sm text-destructive">{detailError}</p>}
           {detail && (token || session) && (
-            <EventDetail
-              endpointId={endpointId}
-              token={token}
-              endpoint={endpoint ?? undefined}
-              event={detail}
-              reveal={reveal}
-              now={now}
-              onReplayed={(updated) => {
-                setDetail(updated);
-                void refreshScheduleCount(token);
-              }}
-            />
+            <>
+              {demoActive && endpoint && (
+                <FirstRunDemoBar
+                  endpoint={endpoint}
+                  provider={
+                    isSignedSampleProvider(detail.verification?.provider)
+                      ? detail.verification.provider
+                      : demoProvider
+                  }
+                  verification={detail.verification}
+                  busyScenario={demoBusy}
+                  error={demoError}
+                  onRunSample={(provider, scenario) => void runGuidedSample(provider, scenario)}
+                  onOpenSettings={() => setSettingsOpen(true)}
+                  onDismiss={() => setDemoActive(false)}
+                />
+              )}
+              <EventDetail
+                endpointId={endpointId}
+                token={token}
+                endpoint={endpoint ?? undefined}
+                event={detail}
+                reveal={reveal}
+                now={now}
+                onOpenSettings={() => setSettingsOpen(true)}
+                onReplayed={(updated) => {
+                  setDetail(updated);
+                  void refreshScheduleCount(token);
+                }}
+              />
+            </>
           )}
         </section>
       </div>
@@ -673,8 +794,16 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
           endpoint={endpoint}
           onSaved={(saved) => {
             setEndpoint(saved);
+            if (isSignedSampleProvider(saved.signingProvider)) {
+              setDemoProvider(saved.signingProvider);
+            }
             if (token) saveEndpoint({ id: saved.id, token, name: saved.name, createdAt: saved.createdAt });
             void loadList(token);
+            if (selectedRef.current) {
+              void api<EventDetailType>(`/api/endpoints/${endpointId}/events/${selectedRef.current}`, token)
+                .then(setDetail)
+                .catch(() => undefined);
+            }
           }}
         />
       )}

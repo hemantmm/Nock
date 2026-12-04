@@ -33,6 +33,7 @@ export function EventDetail({
   reveal,
   now,
   onReplayed,
+  onOpenSettings,
 }: {
   endpointId: string;
   token: string | null;
@@ -41,6 +42,7 @@ export function EventDetail({
   reveal: boolean;
   now: number;
   onReplayed: (event: EventDetail) => void;
+  onOpenSettings?: () => void;
 }) {
   const shownHeaders = redactHeaders(event.headers, reveal);
   const requestUrl = useMemo(() => buildUrl(event), [event]);
@@ -75,7 +77,7 @@ export function EventDetail({
             </Button>
           </div>
         </div>
-        <SignatureCard verification={event.verification} />
+        <SignatureCard verification={event.verification} onOpenSettings={onOpenSettings} />
         <ForwardNote event={event} />
       </div>
 
@@ -151,11 +153,24 @@ function forwardLine(replay: ReplayView): string {
   return `Forwarded to ${where}: ${replay.responseStatus} in ${replay.latencyMs ?? "?"}ms`;
 }
 
-function SignatureCard({ verification }: { verification: EventDetail["verification"] }) {
+function SignatureCard({
+  verification,
+  onOpenSettings,
+}: {
+  verification: EventDetail["verification"];
+  onOpenSettings?: () => void;
+}) {
   if (!verification) {
     return (
-      <div className="mt-4 rounded-xl border border-dashed px-3 py-3 text-sm text-muted-foreground">
-        No signing secret is saved for this endpoint. Add one in settings to check the selected provider&apos;s signature.
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed px-3 py-3 text-sm text-muted-foreground">
+        <span>
+          No signing provider or secret is saved for this endpoint yet. Configure one in Settings to verify captured requests.
+        </span>
+        {onOpenSettings && (
+          <Button type="button" size="sm" variant="outline" onClick={onOpenSettings}>
+            Configure signing
+          </Button>
+        )}
       </div>
     );
   }

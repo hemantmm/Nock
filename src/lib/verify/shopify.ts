@@ -1,6 +1,7 @@
-import { hmacSha256, timingSafeEqualBytes } from "../crypto";
+import { hmacSha256, shortDigest, timingSafeEqualBytes } from "../crypto";
 import { headerValue } from "../headers";
 import type { HeaderPair, VerificationCheck, VerificationResult } from "../types";
+import { diagnoseMismatch } from "./diagnose";
 import { invalid, valid } from "./result";
 
 export function verifyShopify(input: { body: Buffer; headers: HeaderPair[]; secret: string }): VerificationResult {
@@ -20,9 +21,18 @@ export function verifyShopify(input: { body: Buffer; headers: HeaderPair[]; secr
   const decoded = Buffer.from(presented, "base64");
   const expected = hmacSha256(input.secret, input.body);
   if (!timingSafeEqualBytes(decoded, expected)) {
-    checks.push({ id: "hmac", label: "HMAC-SHA256", state: "fail", detail: "Base64 HMAC-SHA256 does not match the raw body." });
-    return invalid("shopify", "signature_mismatch", "Shopify signature does not match.",
-      "The header is well-formed, but it does not match HMAC-SHA256 of the exact request body using the saved secret.", checks);
+    const diagnosis = diagnoseMismatch({
+      body: input.body,
+      secret: input.secret,
+      matches: (body, secret) => timingSafeEqualBytes(hmacSha256(secret, body), decoded),
+    });
+    checks.push({
+      id: "hmac",
+      label: "HMAC-SHA256",
+      state: "fail",
+      detail: `Expected ${shortDigest(expected.toString("hex"))}. ${diagnosis.detail}`,
+    });
+    return invalid("shopify", diagnosis.reason, diagnosis.summary, diagnosis.detail, checks);
   }
   checks.push({ id: "hmac", label: "HMAC-SHA256", state: "pass", detail: "Base64 HMAC-SHA256 matches the exact raw body." });
   return valid("shopify", "Shopify signature is valid.",

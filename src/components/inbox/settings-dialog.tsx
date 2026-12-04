@@ -24,6 +24,7 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/client/api";
 import { forgetEndpoint, saveEndpoint } from "@/lib/client/storage";
+import { getProviderDemo } from "@/lib/providers";
 import type { BackoffStrategy, EndpointView, ProviderId, SigningEncoding } from "@/lib/types";
 
 export function SettingsDialog({
@@ -70,6 +71,11 @@ export function SettingsDialog({
   const canManage = endpoint.role === "owner" || endpoint.role === "admin";
   const canOperate = canManage || endpoint.role === "member";
   const isOwner = endpoint.role === "owner";
+  const providerDemo = getProviderDemo(provider);
+  const needsSecret =
+    provider !== "none" &&
+    !secret.trim() &&
+    (!endpoint.hasSigningSecret || provider !== (endpoint.signingProvider ?? "none"));
 
   useEffect(() => {
     if (!open) return;
@@ -406,24 +412,61 @@ export function SettingsDialog({
               </Select>
             </Field>
             {provider !== "none" && (
-              <Field
-                label={endpoint.hasSigningSecret ? `Signing secret (${endpoint.signingSecretPreview})` : "Signing secret"}
-              >
-                <Input
-                  type="password"
-                  value={secret}
-                  autoComplete="new-password"
-                  disabled={!canManage}
-                  placeholder={
-                    endpoint.hasSigningSecret
-                      ? "Leave blank to keep the saved secret"
-                      : provider === "svix"
-                        ? "whsec_…"
-                        : "Webhook signing secret"
+              <div className="grid gap-2">
+                <Field
+                  label={
+                    endpoint.hasSigningSecret && provider === (endpoint.signingProvider ?? "none")
+                      ? `Signing secret (${endpoint.signingSecretPreview})`
+                      : "Signing secret"
                   }
-                  onChange={(e) => setSecret(e.target.value)}
-                />
-              </Field>
+                >
+                  <Input
+                    type="password"
+                    value={secret}
+                    autoComplete="new-password"
+                    disabled={!canManage}
+                    placeholder={
+                      endpoint.hasSigningSecret && provider === (endpoint.signingProvider ?? "none")
+                        ? "Leave blank to keep the saved secret"
+                        : providerDemo
+                          ? providerDemo.testSecret
+                          : "Webhook signing secret"
+                    }
+                    onChange={(e) => setSecret(e.target.value)}
+                  />
+                </Field>
+                {providerDemo && (
+                  <div className="rounded-lg border bg-background/40 px-3 py-2 text-xs text-muted-foreground">
+                    <p>{providerDemo.schemeSummary}</p>
+                    {canManage && !secret.trim() && (
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono text-[11px] text-foreground">
+                          Test secret: {providerDemo.testSecret}
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs"
+                          onClick={() => setSecret(providerDemo.testSecret)}
+                        >
+                          Use demo test secret
+                        </Button>
+                      </div>
+                    )}
+                    {secret === providerDemo.testSecret && (
+                      <p className="mt-1.5 text-good">
+                        Demo test secret filled. Replace it with your real {providerDemo.label} secret before live traffic.
+                      </p>
+                    )}
+                  </div>
+                )}
+                {needsSecret && (
+                  <p className="text-xs text-warn">
+                    No signing secret is entered yet. Verification will fail until a secret is saved.
+                  </p>
+                )}
+              </div>
             )}
             {["stripe", "slack", "svix"].includes(provider) && (
               <Field label="Tolerance (seconds)">

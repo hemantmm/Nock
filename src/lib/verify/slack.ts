@@ -1,6 +1,7 @@
-import { decodeHex, hmacSha256, timingSafeEqualBytes } from "../crypto";
+import { decodeHex, hmacSha256, shortDigest, timingSafeEqualBytes } from "../crypto";
 import { headerValue } from "../headers";
 import type { HeaderPair, VerificationCheck, VerificationResult } from "../types";
+import { diagnoseMismatch } from "./diagnose";
 import { invalid, valid } from "./result";
 
 export function verifySlack(input: {
@@ -33,9 +34,23 @@ export function verifySlack(input: {
   const expected = hmacSha256(input.secret, Buffer.concat([Buffer.from(`v0:${timestampRaw}:`, "utf8"), input.body]));
   const decoded = decodeHex(signature.slice(3));
   if (!decoded || !timingSafeEqualBytes(decoded, expected)) {
-    checks.push({ id: "hmac", label: "HMAC-SHA256", state: "fail", detail: "The v0 digest does not match the timestamp and raw body." });
-    return invalid("slack", "signature_mismatch", "Slack signature does not match.",
-      "HMAC-SHA256 of `v0:<timestamp>:<raw body>` does not match X-Slack-Signature.", checks);
+    const diagnosis = diagnoseMismatch({
+      body: input.body,
+      secret: input.secret,
+      matches: (body, secret) =>
+        !!decoded &&
+        timingSafeEqualBytes(
+          hmacSha256(secret, Buffer.concat([Buffer.from(`v0:${timestampRaw}:`, "utf8"), body])),
+          decoded,
+        ),
+    });
+    checks.push({
+      id: "hmac",
+      label: "HMAC-SHA256",
+      state: "fail",
+      detail: `Expected ${shortDigest(expected.toString("hex"))}. ${diagnosis.detail}`,
+    });
+    return invalid("slack", diagnosis.reason, diagnosis.summary, diagnosis.detail, checks);
   }
   checks.push({ id: "hmac", label: "HMAC-SHA256", state: "pass", detail: "The v0 digest matches the timestamp and raw body." });
   return valid("slack", "Slack signature is valid.",

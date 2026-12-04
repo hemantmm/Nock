@@ -1,5 +1,11 @@
 export type ProviderId = "stripe" | "github" | "razorpay" | "shopify" | "slack" | "svix" | "hmac_sha256";
 
+export type SampleProvider = "plain" | "stripe" | "github" | "razorpay" | "shopify" | "slack" | "svix";
+
+export type SignedSampleProvider = Exclude<SampleProvider, "plain">;
+
+export type SampleScenario = "valid" | "body_modified" | "wrong_secret" | "timestamp_expired";
+
 export type SigningEncoding = "hex" | "prefixed_hex" | "base64";
 
 export type VerificationReason =

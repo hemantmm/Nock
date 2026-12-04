@@ -1,6 +1,7 @@
-import { hmacSha256, timingSafeEqualBytes } from "../crypto";
+import { hmacSha256, shortDigest, timingSafeEqualBytes } from "../crypto";
 import { headerValue } from "../headers";
 import type { HeaderPair, VerificationCheck, VerificationResult } from "../types";
+import { diagnoseMismatch } from "./diagnose";
 import { invalid, valid } from "./result";
 
 function decodeSecret(secret: string): Buffer | null {
@@ -53,9 +54,26 @@ export function verifySvix(input: {
     return timingSafeEqualBytes(Buffer.from(candidate, "base64"), expected);
   });
   if (!matches) {
-    checks.push({ id: "hmac", label: "HMAC-SHA256", state: "fail", detail: "No v1 signature matches the signed delivery." });
-    return invalid("svix", "signature_mismatch", "Svix signature does not match.",
-      "The verifier checks v1 signatures over `<id>.<timestamp>.<raw body>` using the decoded whsec_ key.", checks);
+    const diagnosis = diagnoseMismatch({
+      body: input.body,
+      secret: input.secret,
+      matches: (body, secretText) => {
+        const key = decodeSecret(secretText);
+        if (!key) return false;
+        const mac = hmacSha256(key, Buffer.concat([Buffer.from(`${idHeader}.${timestampHeader}.`, "utf8"), body]));
+        return candidates.some((candidate) => {
+          if (!/^[A-Za-z0-9+/]{43}=$/.test(candidate)) return false;
+          return timingSafeEqualBytes(Buffer.from(candidate, "base64"), mac);
+        });
+      },
+    });
+    checks.push({
+      id: "hmac",
+      label: "HMAC-SHA256",
+      state: "fail",
+      detail: `Expected ${shortDigest(expected.toString("hex"))}. ${diagnosis.detail}`,
+    });
+    return invalid("svix", diagnosis.reason, diagnosis.summary, diagnosis.detail, checks);
   }
   checks.push({ id: "hmac", label: "HMAC-SHA256", state: "pass", detail: "A v1 signature matches the delivery ID, timestamp, and raw body." });
   return valid("svix", "Svix signature is valid.",

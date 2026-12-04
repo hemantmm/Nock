@@ -136,8 +136,11 @@ export const replaySchema = z.object({
   retry: retryPolicySchema.optional(),
 });
 
+export const sampleScenarioSchema = z.enum(["valid", "body_modified", "wrong_secret", "timestamp_expired"]);
+
 export const sampleSchema = z.object({
   provider: z.enum(["plain", "stripe", "github", "razorpay", "shopify", "slack", "svix"]),
+  scenario: sampleScenarioSchema.default("valid"),
 });
 
 export const forwardReportSchema = z.object({
