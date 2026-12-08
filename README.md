@@ -2,9 +2,9 @@
 
 Webhook deliveries are painful to debug because the thing that matters is the exact bytes on the wire, and the thing your framework shows you is a parsed object. Providers sign those bytes. Re-serialize the JSON, trim a newline, or use the secret from a different endpoint, and the signature fails with a message that does not say which.
 
-HookTrace is a small workspace for that moment. You mint an unguessable URL, point a provider at it, and watch the raw request land. Each delivery is checked with that provider's documented scheme, and a failure says whether the header was missing, the timestamp was stale, the secret was wrong, or the body bytes changed.
+HookTrace is a webhook debugging workspace built for that moment. You mint an unguessable URL, point a provider at it, and watch the raw request land. Each delivery is checked with that provider's documented scheme, and a failure tells you *why* it failed—whether a header was missing, a timestamp was stale, the secret was wrong, or the body bytes changed.
 
-There is no account. The endpoint id is the capability for sending. A separate owner token, kept in this browser, is the capability for reading.
+No account is required to get started. Create a temporary endpoint in one click—the endpoint id is the capability for sending, and a separate owner token kept in your browser is the capability for reading—or sign up to claim endpoints, manage API tokens, and collaborate in shared workspaces.
 
 ![HookTrace landing page](docs/screenshots/landing.png)
 
@@ -14,17 +14,19 @@ There is no account. The endpoint id is the capability for sending. A separate o
 
 ## Features
 
-- Create an endpoint without signing up. The id is 144 bits of randomness. The owner token is stored in `localStorage` and sent as `Authorization: Bearer`.
-- Capture every request on `/h/:endpointId` and any subpath: method, path, query, headers, raw body (1 MB cap, truncation flagged), content type, source IP, and time. The HTTP response status and body are configurable. The default is `200` and `{"received":true}`.
-- Watch the list over server-sent events. The detail view has pretty JSON, the raw body, a headers table, and a query table. The inbox also polls every few seconds, so a split deployment still updates.
-- Replay a captured request to a URL you enter. You can edit the method, headers, and body first. The result shows status, headers, body, and latency. Redirects are not followed.
-- Replay refuses loopback, private, link-local, and cloud-metadata addresses. `HOOKTRACE_ALLOW_PRIVATE_TARGETS=true` permits private and loopback targets on a trusted local machine. Link-local addresses, including `169.254.169.254`, stay blocked.
-- Filter history by method, response status, verification result, text in the body or headers, and time range.
-- Mask `Authorization`, cookies, signature headers, and other credential-shaped headers in the UI and in copied cURL. A switch reveals them.
-- Copy a request as a cURL command.
-- Export up to 5,000 retained events (50 MB total raw body data) as JSON or CSV from endpoint settings.
-- Delete events older than the endpoint's retention window (default 7 days, 1–30). An in-process hourly job runs while the Node server is up, and `GET /api/cron/cleanup` handles Vercel Cron (POST remains available for manual calls).
-- Verify signatures for Stripe, GitHub, Razorpay, Shopify, Slack, Svix / Standard Webhooks, and generic HMAC-SHA256. Each result is Valid or Invalid, with the check that failed.
+- **Byte-level signature diagnostics:** Verify signatures for Stripe, GitHub, Razorpay, Shopify, Slack, Svix / Standard Webhooks, and generic HMAC-SHA256. Each check reports Valid or Invalid and diagnoses the exact cause:
+  - Missing or malformed signature header, or legacy-scheme-only delivery (e.g. GitHub SHA-1)
+  - Stale or out-of-tolerance timestamp
+  - Wrong secret, trailing/leading secret whitespace, or encoding mismatch
+  - Changed body bytes: trailing newline, CRLF vs LF, UTF-8 BOM, or JSON re-serialization
+- **Zero-friction & guided first run:** Create a temporary endpoint without signing up (144-bit random id + `localStorage` owner token sent as `Authorization: Bearer`), and test passing or failing sample deliveries for Stripe, GitHub, Razorpay, Shopify, Slack, and Svix right from the inbox.
+- **Raw request capture:** Capture every request on `/h/:endpointId` and any subpath: method, path, query, headers, raw body (1 MB cap, truncation flagged), content type, source IP, and time. HTTP response status, content type, and body are configurable (default `200` and `{"received":true}`).
+- **Live inspector:** Watch deliveries arrive over server-sent events with pretty JSON, raw body / hex dump, headers table, and query table. A short poll fallback keeps split deployments updating.
+- **Replay & automatic retry schedules:** Replay any captured request to a target URL, optionally editing method, headers, and body first. Failed replays can auto-retry with configurable max attempts (up to 10) and `exponential` or `fixed` backoff, plus manual retry/stop controls. Replay refuses loopback, private, link-local, and cloud-metadata addresses (`HOOKTRACE_ALLOW_PRIVATE_TARGETS=true` permits private/loopback targets locally; link-local addresses such as `169.254.169.254` always stay blocked).
+- **Alerts & analytics:** Receive alerts for signature failures, traffic bursts, and exhausted/failed replays—with acknowledgement tracking and optional HMAC-signed outbound alert webhooks—alongside `24h`, `7d`, and `30d` analytics on delivery volume, verification pass/fail rates, replay outcomes, and status/method breakdowns.
+- **Workspaces & team collaboration:** Create shared workspaces, invite teammates via `/invite/:token`, manage role-based access (`owner`, `admin`, `member`, `viewer`), and transfer personal endpoints into a workspace.
+- **Filtering, redaction & export:** Filter history by method, response status, verification result, text in the body or headers, and time range. Mask `Authorization`, cookies, signature headers, and credential-shaped values in the UI and copied cURL (with a reveal toggle). Export up to 5,000 retained events (50 MB raw body data) as JSON or CSV.
+- **Retention & scheduled jobs:** Delete events older than the endpoint's retention window (default 7 days, 1–30). In-process Node schedulers run cleanup and due retries while the server is up, and `/api/cron/cleanup` and `/api/cron/retries` handle Vercel Cron.
 
 ### Signature schemes
 
@@ -51,21 +53,24 @@ flowchart LR
   limit --> db[(Postgres)]
   ingest --> verify[Signature verifier]
   verify --> db
+  verify --> alerts[Alerts and outbound webhook]
+  alerts --> db
   ingest --> bus[Process event bus]
   bus --> sse[SSE stream]
-  browser[Inbox] -->|owner token| api[Read and settings API]
+  browser[Inbox and Workspaces] -->|session or owner token| api[Read, analytics, and settings API]
   api --> db
   browser --> sse
   browser -->|poll| api
   browser -->|replay| replay[Server replay]
   replay -->|public URL only| target[Public target]
-  cli[hooktrace listen] -->|SSE and owner token| sse
+  retries[Retry scheduler and cron] -->|backoff retries| replay
+  cli[hooktrace listen] -->|SSE and API or owner token| sse
   cli -->|raw body| local[localhost]
   cli -->|record result| api
-  job[Hourly cleanup and cron route] --> db
+  job[Cleanup scheduler and cron] --> db
 ```
 
-Ingest, the inbox API, and the SSE stream are Next.js route handlers. One Node process shares an in-memory bus, which is why live updates are immediate under `next dev` or `next start`. On a serverless platform the poll keeps the list moving when the capture and the stream land on different instances.
+Ingest, the inbox/workspace APIs, and the SSE stream are Next.js route handlers. One Node process shares an in-memory bus, which is why live updates are immediate under `next dev` or `next start`, and `src/instrumentation.ts` starts in-process cleanup and retry schedulers. On a serverless platform, polling keeps the inbox moving across instances while `/api/cron/cleanup` and `/api/cron/retries` handle scheduled cleanup and due replay retries.
 
 ## Local setup
 
@@ -168,7 +173,7 @@ npm test
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string. Compose publishes `127.0.0.1:54329`. |
 | `HOOKTRACE_ENCRYPTION_KEY` | Encrypts signing secrets. Required in production. A long random string is hashed to the AES key; a 32-byte base64 value is used raw. |
-| `CRON_SECRET` | Bearer token for `POST /api/cron/cleanup`. The route stays closed if this is unset. |
+| `CRON_SECRET` | Bearer token for `/api/cron/cleanup` and `/api/cron/retries`. Both routes stay closed if this is unset. |
 | `EVENT_RETENTION_DAYS` | Default retention for new endpoints. Each endpoint can override it. |
 | `HOOKTRACE_ALLOW_PRIVATE_TARGETS` | `true` allows replay to loopback and RFC1918 addresses. Leave `false` on any shared host. |
 | `HOOKTRACE_MAX_BODY_BYTES` | Capture limit. Default `1048576`. |
@@ -186,7 +191,7 @@ HookTrace runs as a Next.js Node server plus Postgres.
 1. Create a Neon database and copy its pooled connection string into `DATABASE_URL`.
 2. Set `HOOKTRACE_ENCRYPTION_KEY` and `CRON_SECRET` to long random values. Keep `HOOKTRACE_ALLOW_PRIVATE_TARGETS` unset or `false`.
 3. The repository's `vercel.json` runs `npm run vercel-build`, which applies `prisma migrate deploy` before the regular Next.js build. Install command can stay `npm install` (`postinstall` runs `prisma generate`).
-4. `vercel.json` schedules `GET /api/cron/cleanup` daily. Set `CRON_SECRET` in Vercel; the route checks its bearer authorization.
+4. `vercel.json` schedules `GET /api/cron/cleanup` and `GET /api/cron/retries` daily. Set `CRON_SECRET` in Vercel; both routes verify its bearer authorization.
 5. SSE on Vercel is bounded by the function duration. The inbox reconnects, and the 3 second poll still shows new requests. For immediate multi-instance live updates, run the app as one Node process instead.
 
 **A single Node process**
@@ -197,7 +202,7 @@ Do not turn on private replay targets on a public host. A caller who can open an
 
 ## Limits and what is left
 
-- No accounts, teams, or shared inboxes. Losing the owner token means losing the inbox. A future account layer would replace the browser token.
+- Losing an anonymous endpoint's owner token before claiming it into an account or workspace means losing access to its inbox.
 - The CLI forwards from your machine. It does not tunnel a remote HookTrace host back to a laptop that is not running `hooktrace listen`.
 - Rate-limit counters are stored atomically in Postgres, so separate serverless instances share the same limits. Expired counters are removed by cleanup.
 - DNS rebinding is checked at connect time as well as before the request, and redirects are not followed. That is the guard, not a promise against every SSRF trick.
