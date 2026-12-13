@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { api } from "@/lib/client/api";
-import { formatBytes } from "@/lib/format";
+import { formatAnalyticsBucketLabel, formatAnalyticsBucketTooltip, formatBytes } from "@/lib/format";
 import type { AnalyticsWindow, EndpointAnalytics } from "@/lib/types";
 
 export function AnalyticsDialog({
@@ -106,7 +106,7 @@ export function AnalyticsDialog({
 
             <section className="rounded-xl border bg-background/40 p-3">
               <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>Incoming traffic ({windowRange === "24h" ? "hourly UTC" : "daily UTC"})</span>
+                <span>Incoming traffic ({data.window === "24h" ? "hourly" : "daily"}, local time)</span>
                 <span className="flex items-center gap-3">
                   <span className="inline-flex items-center gap-1">
                     <span className="inline-block size-2 rounded-xs bg-lime" /> Valid / total
@@ -124,7 +124,7 @@ export function AnalyticsDialog({
                     <div
                       key={bucket.start}
                       className="group relative flex h-full flex-1 flex-col justify-end"
-                      title={`${bucket.label}: ${bucket.total} total, ${bucket.valid} valid, ${bucket.invalid} invalid`}
+                      title={`${formatAnalyticsBucketTooltip(bucket.start, bucket.label)}: ${bucket.total} total, ${bucket.valid} valid, ${bucket.invalid} invalid`}
                     >
                       <div
                         className="w-full overflow-hidden rounded-t-xs bg-lime/80 transition-all"
@@ -139,9 +139,13 @@ export function AnalyticsDialog({
                 })}
               </div>
               <div className="mt-1.5 flex justify-between font-mono text-[10px] text-muted-foreground">
-                <span>{data.buckets[0]?.label}</span>
-                <span>{data.buckets[Math.floor(data.buckets.length / 2)]?.label}</span>
-                <span>{data.buckets.at(-1)?.label}</span>
+                {[data.buckets[0], data.buckets[Math.floor(data.buckets.length / 2)], data.buckets.at(-1)].map(
+                  (bucket, idx) => (
+                    <span key={`${bucket?.start ?? "empty"}-${idx}`}>
+                      {bucket ? formatAnalyticsBucketLabel(bucket.start, data.window, bucket.label) : ""}
+                    </span>
+                  ),
+                )}
               </div>
             </section>
 
