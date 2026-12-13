@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Check, Minus, X } from "lucide-react";
 import { CopyButton } from "@/components/copy-button";
+import { RelativeTime } from "@/components/relative-time";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,7 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/client/api";
 import { toCurl } from "@/lib/curl";
-import { formatBytes, formatAbsolute, formatRelative } from "@/lib/format";
+import { formatBytes, formatAbsolute } from "@/lib/format";
 import { formatHeaderLines, parseHeaderLines } from "@/lib/headers";
 import { highlightJson, prettyBody } from "@/lib/json-view";
 import { redactHeaders } from "@/lib/redact";
@@ -31,7 +32,6 @@ export function EventDetail({
   endpoint,
   event,
   reveal,
-  now,
   onReplayed,
   onOpenSettings,
 }: {
@@ -40,7 +40,6 @@ export function EventDetail({
   endpoint?: EndpointView;
   event: EventDetail;
   reveal: boolean;
-  now: number;
   onReplayed: (event: EventDetail) => void;
   onOpenSettings?: () => void;
 }) {
@@ -66,7 +65,7 @@ export function EventDetail({
               <span className="break-all">{event.path}</span>
             </p>
             <p className="mt-1 text-xs text-muted-foreground" title={formatAbsolute(event.createdAt)}>
-              {formatRelative(event.createdAt, now)} · responded {event.responseStatus} · {formatBytes(event.bodySize)}
+              <RelativeTime iso={event.createdAt} /> · responded {event.responseStatus} · {formatBytes(event.bodySize)}
               {event.bodyTruncated ? " · truncated at the size limit" : ""} · {event.sourceIp || "source IP not disclosed"}
             </p>
           </div>
@@ -123,7 +122,6 @@ export function EventDetail({
           endpoint={endpoint}
           event={event}
           reveal={reveal}
-          now={now}
           onReplayed={onReplayed}
         />
       </div>
@@ -252,7 +250,6 @@ function ReplayPanel({
   endpoint,
   event,
   reveal,
-  now,
   onReplayed,
 }: {
   endpointId: string;
@@ -260,7 +257,6 @@ function ReplayPanel({
   endpoint?: EndpointView;
   event: EventDetail;
   reveal: boolean;
-  now: number;
   onReplayed: (event: EventDetail) => void;
 }) {
   const [targetUrl, setTargetUrl] = useState("https://example.com/webhooks");
@@ -485,7 +481,6 @@ function ReplayPanel({
               <ScheduleCard
                 key={schedule.id}
                 schedule={schedule}
-                now={now}
                 busy={scheduleBusyId === schedule.id}
                 onRetry={() => void retrySchedule(schedule.id)}
                 onStop={() => void stopSchedule(schedule.id)}
@@ -509,13 +504,11 @@ function ReplayPanel({
 
 function ScheduleCard({
   schedule,
-  now,
   busy,
   onRetry,
   onStop,
 }: {
   schedule: ReplayScheduleView;
-  now: number;
   busy: boolean;
   onRetry: () => void;
   onStop: () => void;
@@ -556,7 +549,7 @@ function ScheduleCard({
       </p>
       {schedule.nextRunAt && schedule.status === "pending" && (
         <p className="mt-1 text-xs text-warn" title={formatAbsolute(schedule.nextRunAt)}>
-          Next attempt {formatRelative(schedule.nextRunAt, now)}
+          Next attempt <RelativeTime iso={schedule.nextRunAt} />
         </p>
       )}
       {schedule.lastError && schedule.status !== "succeeded" && (

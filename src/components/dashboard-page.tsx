@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArrowRightLeft, BarChart3, Bell, Check, CheckCheck, Plus, RotateCw, Search, ShieldAlert, Users } from "lucide-react";
 import { AccountHeader } from "@/components/account-header";
 import { CopyButton } from "@/components/copy-button";
+import { RelativeTime } from "@/components/relative-time";
 import { AnalyticsDialog } from "@/components/inbox/analytics-dialog";
 import { TransferEndpointDialog } from "@/components/transfer-dialog";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, ApiError } from "@/lib/client/api";
-import { formatRelative } from "@/lib/format";
 import { loadEndpoints } from "@/lib/client/storage";
 import type {
   AlertView,
@@ -52,7 +52,6 @@ export function DashboardPage() {
   const [transferTarget, setTransferTarget] = useState<EndpointView | null>(null);
   const [analyticsTarget, setAnalyticsTarget] = useState<EndpointView | null>(null);
   const [search, setSearch] = useState("");
-  const [now, setNow] = useState(() => Date.now());
 
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [globalAlerts, setGlobalAlerts] = useState<AlertView[]>([]);
@@ -95,11 +94,6 @@ export function DashboardPage() {
       cancelled = true;
     };
   }, [loadAll, router]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     const wsParam = params.get("workspace");
@@ -403,7 +397,6 @@ export function DashboardPage() {
             <EndpointRow
               key={endpoint.id}
               endpoint={endpoint}
-              now={now}
               onRename={rename}
               onDelete={remove}
               onAnalytics={() => setAnalyticsTarget(endpoint)}
@@ -498,14 +491,12 @@ export function DashboardPage() {
 
 function EndpointRow({
   endpoint,
-  now,
   onRename,
   onDelete,
   onAnalytics,
   onTransfer,
 }: {
   endpoint: EndpointView;
-  now: number;
   onRename: (endpoint: EndpointView, name: string) => Promise<void>;
   onDelete: (endpoint: EndpointView) => Promise<void>;
   onAnalytics: () => void;
@@ -556,7 +547,13 @@ function EndpointRow({
             <span className="font-mono text-foreground">{stats?.eventCount ?? 0}</span> events
           </span>
           <span>
-            {stats?.lastEventAt ? `Last delivery ${formatRelative(stats.lastEventAt, now)}` : "No deliveries yet"}
+            {stats?.lastEventAt ? (
+              <>
+                Last delivery <RelativeTime iso={stats.lastEventAt} />
+              </>
+            ) : (
+              "No deliveries yet"
+            )}
           </span>
           {(stats?.failedVerificationCount ?? 0) > 0 && (
             <span className="inline-flex items-center gap-1 text-destructive">
@@ -881,7 +878,7 @@ function WorkspaceTeamDialog({
                   <div>
                     <p className="font-medium">{invite.email || "Shareable invite link"}</p>
                     <p className="text-xs text-muted-foreground capitalize">
-                      Role: {invite.role} · Expires {formatRelative(invite.expiresAt, Date.now())}
+                      Role: {invite.role} · Expires <RelativeTime iso={invite.expiresAt} />
                     </p>
                   </div>
                   <Button
@@ -997,7 +994,7 @@ function GlobalAlertsDialog({
                     <p className="mt-1 break-words text-sm text-muted-foreground">{alert.message}</p>
                   </div>
                   <time className="shrink-0 text-xs text-muted-foreground">
-                    {formatRelative(alert.createdAt, Date.now())}
+                    <RelativeTime iso={alert.createdAt} />
                   </time>
                 </div>
                 <div className="mt-2 flex flex-wrap gap-2">

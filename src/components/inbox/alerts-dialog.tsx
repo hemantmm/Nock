@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Bell, Check, CheckCheck, CircleAlert, Send } from "lucide-react";
+import { RelativeTime } from "@/components/relative-time";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -11,7 +12,6 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { api } from "@/lib/client/api";
-import { formatRelative } from "@/lib/format";
 import type { AlertView } from "@/lib/types";
 
 type AlertResponse = { alerts: AlertView[]; unreadCount: number; unacknowledgedCount: number };
@@ -207,7 +207,7 @@ export function AlertsDialog({
                         )}
                       </div>
                       <time className="shrink-0 text-xs text-muted-foreground" title={alert.createdAt}>
-                        {formatRelative(alert.createdAt, Date.now())}
+                        <RelativeTime iso={alert.createdAt} />
                       </time>
                     </div>
                     <p className="mt-1 break-words text-sm text-muted-foreground">{alert.message}</p>

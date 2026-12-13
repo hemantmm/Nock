@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowLeft, BarChart3, Bell, Radio, RotateCw, Settings } from "lucide-react";
 import { Mark } from "@/components/brand";
 import { CopyButton } from "@/components/copy-button";
+import { RelativeTime } from "@/components/relative-time";
 import { AnalyticsDialog } from "@/components/inbox/analytics-dialog";
 import { EventDetail } from "@/components/inbox/event-detail";
 import { AlertsDialog } from "@/components/inbox/alerts-dialog";
@@ -33,7 +34,7 @@ import { ApiError, api } from "@/lib/client/api";
 import { saveEndpoint, tokenFor } from "@/lib/client/storage";
 import { toCurl } from "@/lib/curl";
 import { parseHeaderLines } from "@/lib/headers";
-import { formatAbsolute, formatRelative } from "@/lib/format";
+import { formatAbsolute } from "@/lib/format";
 import type { LiveMessage } from "@/lib/live";
 import { getProviderDemo, isSignedSampleProvider } from "@/lib/providers";
 import type {
@@ -91,7 +92,6 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
   const [verification, setVerification] = useState("all");
   const [status, setStatus] = useState("");
   const [range, setRange] = useState("24h");
-  const [now, setNow] = useState(() => Date.now());
   const [demoProvider, setDemoProvider] = useState<SignedSampleProvider>("stripe");
   const [failureScenario, setFailureScenario] = useState<Exclude<SampleScenario, "valid">>("body_modified");
   const [demoBusy, setDemoBusy] = useState<SampleScenario | null>(null);
@@ -142,11 +142,6 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
     const timer = window.setTimeout(() => setDebouncedQuery(query), 200);
     return () => window.clearTimeout(timer);
   }, [query]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   const loadList = useCallback(
     async (activeToken: string | null, cursor?: string) => {
@@ -678,7 +673,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
                       <div className="flex items-center justify-between gap-2">
                         <span className={`font-mono text-xs ${methodClass(event.method)}`}>{event.method}</span>
                         <span className="text-[11px] text-muted-foreground" title={formatAbsolute(event.createdAt)}>
-                          {formatRelative(event.createdAt, now)}
+                          <RelativeTime iso={event.createdAt} />
                         </span>
                       </div>
                       <p className="truncate text-sm">{event.path}</p>
@@ -765,7 +760,6 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
                 endpoint={endpoint ?? undefined}
                 event={detail}
                 reveal={reveal}
-                now={now}
                 onOpenSettings={() => setSettingsOpen(true)}
                 onReplayed={(updated) => {
                   setDetail(updated);
@@ -838,7 +832,6 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
           onOpenChange={setSchedulesOpen}
           endpointId={endpointId}
           token={token}
-          now={now}
           onChanged={() => {
             void refreshScheduleCount(token);
             if (selectedId) {
@@ -907,7 +900,6 @@ function SchedulesDialog({
   onOpenChange,
   endpointId,
   token,
-  now,
   onChanged,
   onSelectEvent,
 }: {
@@ -915,7 +907,6 @@ function SchedulesDialog({
   onOpenChange: (open: boolean) => void;
   endpointId: string;
   token: string | null;
-  now: number;
   onChanged: () => void;
   onSelectEvent: (eventId: string) => void;
 }) {
@@ -1028,7 +1019,7 @@ function SchedulesDialog({
                   </p>
                   {schedule.nextRunAt && schedule.status === "pending" && (
                     <p className="text-xs text-warn" title={formatAbsolute(schedule.nextRunAt)}>
-                      Next attempt {formatRelative(schedule.nextRunAt, now)}
+                      Next attempt <RelativeTime iso={schedule.nextRunAt} />
                     </p>
                   )}
                   {schedule.lastError && schedule.status !== "succeeded" && (
