@@ -80,7 +80,7 @@ export function InvitePage({ token }: { token: string }) {
         ) : (
           <div className="mt-6 space-y-4">
             <div>
-              <p className="font-mono text-xs uppercase tracking-wider text-lime">Workspace invite</p>
+              <p className="font-mono text-xs uppercase tracking-wider text-primary">Workspace invite</p>
               <h1 className="mt-2 font-display text-3xl">{invite.workspaceName}</h1>
               <p className="mt-2 text-sm text-muted-foreground">
                 {invite.invitedByEmail ? `${invite.invitedByEmail} invited you` : "You were invited"} to join as{" "}

@@ -57,7 +57,7 @@ export function EventDetail({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="border-b px-4 py-4 sm:px-6">
+      <div className="border-b bg-card px-4 py-4 sm:px-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="font-mono text-sm">
@@ -93,9 +93,9 @@ export function EventDetail({
           </TabsContent>
           <TabsContent value="raw" className="mt-3">
             {event.bodyText === null ? (
-              <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-xs leading-relaxed">{hexDump(event.bodyBase64)}</pre>
+              <pre className="overflow-auto rounded-lg border bg-card p-3 font-mono text-xs leading-relaxed">{hexDump(event.bodyBase64)}</pre>
             ) : (
-              <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all">
+              <pre className="overflow-auto rounded-lg border bg-card p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-all">
                 {event.bodyText || "Empty body"}
               </pre>
             )}
@@ -108,7 +108,7 @@ export function EventDetail({
           </TabsContent>
         </Tabs>
 
-        <section className="mt-6 rounded-xl border">
+        <section className="mt-6 rounded-xl border bg-card shadow-xs">
           <div className="flex items-center justify-between gap-3 border-b px-3 py-2">
             <h3 className="text-sm font-medium">cURL</h3>
             <p className="text-xs text-muted-foreground">{reveal ? "Secrets included" : "Sensitive headers masked"}</p>
@@ -209,18 +209,18 @@ function PrettyBody({ text, binary, base64 }: { text: string | null; binary: boo
     return (
       <div>
         <p className="mb-2 text-sm text-muted-foreground">This body is not valid UTF-8, so it is not JSON.</p>
-        <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-xs">{hexDump(base64)}</pre>
+        <pre className="overflow-auto rounded-lg border bg-card p-3 font-mono text-xs">{hexDump(base64)}</pre>
       </div>
     );
   }
   if (!text) return <p className="text-sm text-muted-foreground">Empty body.</p>;
   const pretty = prettyBody(text);
   if (!pretty.json) {
-    return <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-xs whitespace-pre-wrap break-all">{pretty.text}</pre>;
+    return <pre className="overflow-auto rounded-lg border bg-card p-3 font-mono text-xs whitespace-pre-wrap break-all">{pretty.text}</pre>;
   }
   return (
     <pre
-      className="overflow-auto rounded-lg bg-background p-3 font-mono text-xs leading-relaxed"
+      className="overflow-auto rounded-lg border bg-card p-3 font-mono text-xs leading-relaxed"
       dangerouslySetInnerHTML={{ __html: highlightJson(pretty.text) }}
     />
   );
@@ -229,7 +229,7 @@ function PrettyBody({ text, binary, base64 }: { text: string | null; binary: boo
 function PairTable({ rows, empty }: { rows: HeaderPair[]; empty: string }) {
   if (rows.length === 0) return <p className="text-sm text-muted-foreground">{empty}</p>;
   return (
-    <div className="overflow-hidden rounded-lg border">
+    <div className="overflow-hidden rounded-lg border bg-card">
       <table className="w-full text-left text-sm">
         <tbody>
           {rows.map((row, index) => (
@@ -368,7 +368,7 @@ function ReplayPanel({
   }
 
   return (
-    <section className="mt-6 rounded-xl border">
+    <section className="mt-6 rounded-xl border bg-card shadow-xs">
       <div className="border-b px-3 py-3">
         <h3 className="text-sm font-medium">Replay</h3>
         <p className="mt-1 text-xs text-muted-foreground">
@@ -614,8 +614,8 @@ function providerLabel(provider: string): string {
 }
 
 function methodClass(method: string): string {
-  if (method === "GET") return "text-sky-300";
-  if (method === "POST") return "text-lime";
+  if (method === "GET") return "text-violet-700";
+  if (method === "POST") return "text-primary";
   if (method === "PUT" || method === "PATCH") return "text-warn";
   if (method === "DELETE") return "text-destructive";
   return "text-muted-foreground";

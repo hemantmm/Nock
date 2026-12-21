@@ -62,7 +62,7 @@ export function FirstRunGuide({
   return (
     <div className="mx-auto w-full max-w-2xl space-y-5 p-4 sm:p-6">
       <div>
-        <p className="font-mono text-xs tracking-[0.18em] text-lime uppercase">
+        <p className="font-mono text-xs tracking-[0.18em] text-primary uppercase">
           Guided first run
         </p>
         <h2 className="mt-1.5 font-display text-2xl sm:text-3xl">
@@ -78,7 +78,7 @@ export function FirstRunGuide({
       <section className="rounded-2xl border bg-card p-4">
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs font-medium text-muted-foreground">
-            <span className="font-mono text-lime">01</span> · Choose a signing provider
+            <span className="font-mono text-primary">01</span> · Choose a signing provider
           </p>
           <span className="font-mono text-[11px] text-muted-foreground">
             {providerMeta.headerName}
@@ -96,7 +96,7 @@ export function FirstRunGuide({
                 variant={active ? "secondary" : "outline"}
                 className={
                   active
-                    ? "border-lime/70 bg-lime/15 text-foreground hover:bg-lime/20"
+                    ? "border-primary/70 bg-primary/15 text-foreground hover:bg-primary/20"
                     : undefined
                 }
                 onClick={() => onSelectProvider(item.id)}
@@ -119,9 +119,9 @@ export function FirstRunGuide({
       <section className="rounded-2xl border bg-card p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-            <KeyRound className="size-3.5 text-lime" />
+            <KeyRound className="size-3.5 text-primary" />
             <span>
-              <span className="font-mono text-lime">02</span> · Test secret
+              <span className="font-mono text-primary">02</span> · Test secret
             </span>
           </p>
           <Button
@@ -205,7 +205,7 @@ export function FirstRunGuide({
 
       <section className="rounded-2xl border bg-card p-4">
         <p className="text-xs font-medium text-muted-foreground">
-          <span className="font-mono text-lime">03</span> · See HookTrace verify or diagnose a failure
+          <span className="font-mono text-primary">03</span> · See HookTrace verify or diagnose a failure
         </p>
 
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -323,7 +323,7 @@ export function FirstRunDemoBar({
           {valid ? (
             <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-good" />
           ) : (
-            <ShieldAlert className="mt-0.5 size-4 shrink-0 text-lime" />
+            <ShieldAlert className="mt-0.5 size-4 shrink-0 text-primary" />
           )}
           <div className="text-xs">
             <p className="font-medium text-foreground">

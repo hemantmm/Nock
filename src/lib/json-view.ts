@@ -3,8 +3,8 @@ export function highlightJson(text: string): string {
   return escaped.replace(
     /("(?:\\u[\da-fA-F]{4}|\\[^u]|[^\\"])*"(\s*:)?|\btrue\b|\bfalse\b|\bnull\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
     (match) => {
-      let color = "text-sky-300";
-      if (match.startsWith('"')) color = /:\s*$/.test(match) ? "text-lime" : "text-foreground";
+      let color = "text-violet-700";
+      if (match.startsWith('"')) color = /:\s*$/.test(match) ? "text-primary" : "text-good";
       else if (match === "true" || match === "false") color = "text-warn";
       else if (match === "null") color = "text-destructive";
       return `<span class="${color}">${match}</span>`;

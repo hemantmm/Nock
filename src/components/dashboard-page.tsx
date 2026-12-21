@@ -234,15 +234,13 @@ export function DashboardPage() {
 
   return (
     <div className="min-h-dvh">
-      <div className="h-1 bg-lime" />
       <AccountHeader email={email} />
       <main className="mx-auto max-w-5xl px-5 pb-16">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="font-display text-4xl">Endpoints</h1>
             <p className="mt-2 max-w-xl text-sm text-muted-foreground">
-              Manage your personal inboxes and shared team workspaces. A visitor can still mint a temporary URL without
-              signing in, then claim it here.
+              Manage your personal inboxes and shared team workspaces.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -264,7 +262,7 @@ export function DashboardPage() {
         {claimNote && <p className="mt-4 text-sm text-good">{claimNote}</p>}
 
         {pendingInvites.length > 0 && (
-          <section className="mt-6 rounded-2xl border border-lime/40 bg-card p-4">
+          <section className="mt-6 rounded-2xl border border-primary/40 bg-card p-4">
             <h2 className="text-sm font-medium">Pending workspace invites</h2>
             <ul className="mt-3 divide-y">
               {pendingInvites.map((invite) => (
@@ -331,7 +329,7 @@ export function DashboardPage() {
 
         {canCreateInScope ? (
           <form
-            className="mt-6 flex flex-wrap gap-2"
+            className="mt-6 flex flex-wrap gap-2 rounded-xl border bg-card p-4 shadow-xs"
             onSubmit={(event) => {
               event.preventDefault();
               void createEndpoint();
@@ -345,9 +343,9 @@ export function DashboardPage() {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={activeWorkspace ? `New endpoint in ${activeWorkspace.name}` : "Stripe staging"}
-              className="max-w-xs"
+              className="h-10 flex-1 basis-48"
             />
-            <Button type="submit">Create endpoint</Button>
+            <Button className="h-10 px-4 max-sm:w-full" type="submit"><Plus /> Create endpoint</Button>
           </form>
         ) : (
           <p className="mt-6 text-sm text-muted-foreground">
@@ -361,35 +359,36 @@ export function DashboardPage() {
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search endpoints by name, ID, or workspace…"
+              aria-label="Search endpoints by name, ID, or workspace"
+              placeholder="Search endpoints…"
               className="pl-9"
             />
           </div>
           <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
             <span>
-              <strong className="font-mono text-foreground">{visibleEndpoints.length}</strong> endpoints
+              <strong className="font-mono text-foreground">{visibleEndpoints.length}</strong> {visibleEndpoints.length === 1 ? "endpoint" : "endpoints"}
             </span>
             <span>
-              <strong className="font-mono text-foreground">{overviewTotals.events}</strong> captured events
+              <strong className="font-mono text-foreground">{overviewTotals.events}</strong> captured {overviewTotals.events === 1 ? "event" : "events"}
             </span>
             <span>
               <strong className={`font-mono ${overviewTotals.openAlerts > 0 ? "text-destructive" : "text-foreground"}`}>
                 {overviewTotals.openAlerts}
               </strong>{" "}
-              open alerts
+              open {overviewTotals.openAlerts === 1 ? "alert" : "alerts"}
             </span>
             <span>
               <strong className={`font-mono ${overviewTotals.activeRetries > 0 ? "text-warn" : "text-foreground"}`}>
                 {overviewTotals.activeRetries}
               </strong>{" "}
-              active retries
+              active {overviewTotals.activeRetries === 1 ? "retry" : "retries"}
             </span>
           </div>
         </div>
 
         {error && <p className="mt-3 text-sm text-destructive">{error}</p>}
 
-        <ul className="mt-4 divide-y overflow-hidden rounded-2xl border">
+        <ul className="mt-4 divide-y overflow-hidden rounded-xl border shadow-xs">
           {ready && visibleEndpoints.length === 0 && (
             <li className="bg-card px-4 py-6 text-sm text-muted-foreground">No endpoints in this view yet.</li>
           )}
@@ -513,7 +512,7 @@ function EndpointRow({
   }, [endpoint.name]);
 
   return (
-    <li className="grid gap-3 bg-card px-4 py-4 sm:grid-cols-[1fr_auto] sm:items-center">
+    <li className="grid gap-3 bg-card px-4 py-4 lg:grid-cols-[1fr_auto] lg:items-center">
       <div className="min-w-0">
         {canManage ? (
           <form
@@ -523,7 +522,7 @@ function EndpointRow({
               void onRename(endpoint, name);
             }}
           >
-            <Input value={name} onChange={(e) => setName(e.target.value)} className="max-w-xs" />
+            <Input aria-label="Endpoint name" value={name} onChange={(e) => setName(e.target.value)} className="h-7 max-w-xs flex-1" />
             <Button type="submit" variant="outline" size="sm">
               Rename
             </Button>
@@ -544,7 +543,7 @@ function EndpointRow({
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
           <span>
-            <span className="font-mono text-foreground">{stats?.eventCount ?? 0}</span> events
+            <span className="font-mono text-foreground">{stats?.eventCount ?? 0}</span> {stats?.eventCount === 1 ? "event" : "events"}
           </span>
           <span>
             {stats?.lastEventAt ? (
@@ -583,7 +582,7 @@ function EndpointRow({
         </Button>
         <Link
           href={`/inbox/${endpoint.id}`}
-          className="inline-flex h-7 items-center rounded-lg border px-2.5 text-sm hover:bg-muted"
+          className="inline-flex h-7 items-center rounded-lg bg-primary px-2.5 text-sm font-medium text-primary-foreground hover:bg-blue-700"
         >
           Open
         </Link>

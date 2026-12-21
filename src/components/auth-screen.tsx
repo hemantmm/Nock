@@ -48,32 +48,33 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
   }
 
   return (
-    <div className="grid min-h-dvh place-items-center px-5">
-      <form onSubmit={(event) => void submit(event)} className="w-full max-w-md rounded-2xl border bg-card p-5">
+    <div className="grid min-h-dvh place-items-center bg-linear-to-b from-white to-blue-50 px-5 py-10">
+      <form onSubmit={(event) => void submit(event)} className="w-full max-w-[420px] rounded-2xl border bg-card p-6 shadow-[0_18px_64px_-24px_#26468835] sm:p-8">
         <Link href="/" className="flex items-center gap-2">
           <Mark className="size-8" />
           <span className="font-display text-xl">HookTrace</span>
         </Link>
-        <h1 className="mt-5 font-display text-3xl">{signup ? "Create an account" : "Sign in"}</h1>
+        <h1 className="mt-8 font-display text-3xl">{signup ? "Create an account" : "Sign in"}</h1>
         <p className="mt-2 text-sm text-muted-foreground">
           {signup
-            ? "Endpoints you already opened in this browser can be claimed after this."
-            : "Your inboxes stay on this account. Anonymous endpoints can still be claimed."}
+            ? "Save your endpoints and invite teammates to a shared workspace."
+            : "Access your endpoints and shared workspaces."}
         </p>
-        <div className="mt-5 grid gap-3">
+        <div className="mt-6 grid gap-4 [&_button]:h-10 [&_input]:h-10">
           {signup && (
-            <label className="grid gap-1.5 text-sm">
-              <Label>Name</Label>
-              <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
-            </label>
+            <div className="grid gap-2 text-sm">
+              <Label htmlFor="name">Name</Label>
+              <Input id="name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
+            </div>
           )}
-          <label className="grid gap-1.5 text-sm">
-            <Label>Email</Label>
-            <Input type="email" value={email} required onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
-          </label>
-          <label className="grid gap-1.5 text-sm">
-            <Label>Password</Label>
+          <div className="grid gap-2 text-sm">
+            <Label htmlFor="email">Email</Label>
+            <Input id="email" type="email" value={email} required onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
+          </div>
+          <div className="grid gap-2 text-sm">
+            <Label htmlFor="password">Password</Label>
             <Input
+              id="password"
               type="password"
               value={password}
               required
@@ -81,7 +82,7 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
               onChange={(e) => setPassword(e.target.value)}
               autoComplete={signup ? "new-password" : "current-password"}
             />
-          </label>
+          </div>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <Button type="submit" disabled={pending}>
             {pending ? "Working…" : signup ? "Create account" : "Sign in"}
@@ -89,11 +90,11 @@ export function AuthScreen({ mode }: { mode: "signin" | "signup" }) {
           <GitHubButton />
           <p className="text-sm text-muted-foreground">
             {signup ? (
-              <Link href="/signin" className="underline-offset-4 hover:underline">
+              <Link href="/signin" className="font-medium text-primary underline-offset-4 hover:underline">
                 Already have an account
               </Link>
             ) : (
-              <Link href="/signup" className="underline-offset-4 hover:underline">
+              <Link href="/signup" className="font-medium text-primary underline-offset-4 hover:underline">
                 Create an account
               </Link>
             )}

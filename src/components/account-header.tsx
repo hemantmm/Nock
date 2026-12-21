@@ -9,12 +9,12 @@ import { api } from "@/lib/client/api";
 export function AccountHeader({ email }: { email?: string | null }) {
   const router = useRouter();
   return (
-    <header className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-5 py-5">
+    <header className="mx-auto mb-8 flex max-w-5xl flex-wrap items-center justify-between gap-4 border-b px-5 py-5">
       <Link href="/" className="flex items-center gap-2.5">
         <Mark className="size-8" />
         <span className="font-display text-xl tracking-tight">HookTrace</span>
       </Link>
-      <nav className="flex items-center gap-3 text-sm">
+      <nav className="flex min-w-0 flex-wrap items-center gap-3 text-sm sm:gap-5">
         <Link href="/dashboard" className="text-muted-foreground hover:text-foreground">
           Endpoints
         </Link>
@@ -24,7 +24,7 @@ export function AccountHeader({ email }: { email?: string | null }) {
         <Link href="/settings" className="text-muted-foreground hover:text-foreground">
           Account
         </Link>
-        {email && <span className="hidden text-muted-foreground sm:inline">{email}</span>}
+        {email && <span className="hidden max-w-58 truncate text-muted-foreground lg:inline">{email}</span>}
         <Button
           variant="outline"
           size="sm"

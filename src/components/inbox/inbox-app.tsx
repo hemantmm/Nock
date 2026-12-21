@@ -496,12 +496,12 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
 
   return (
     <div className="flex h-dvh min-h-0 flex-col">
-      <header className="flex flex-wrap items-center gap-2 border-b px-3 py-2.5 sm:gap-3 sm:px-4">
-        <Link href="/" className="flex items-center gap-2">
+      <header className="flex flex-wrap items-center gap-2 border-b bg-card px-3 py-2.5 sm:gap-3 sm:px-4">
+        <Link href="/" aria-label="HookTrace home" className="flex items-center gap-2">
           <Mark className="size-7" />
           <span className="hidden font-display text-lg sm:inline">HookTrace</span>
         </Link>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-30 flex-1">
           <div className="flex items-center gap-2">
             <p className="truncate text-sm font-medium">{endpoint?.name || "Inbox"}</p>
             {endpoint?.workspaceName && (
@@ -521,40 +521,42 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
           Reveal secrets
         </label>
         {hookUrl && <CopyButton value={hookUrl} label="Copy URL" />}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="relative"
-          onClick={() => setSchedulesOpen(true)}
-          aria-label={activeScheduleCount ? `Scheduled retries, ${activeScheduleCount} active` : "Scheduled retries"}
-        >
-          <RotateCw className={activeScheduleCount > 0 ? "text-warn" : undefined} />
-          <span className="hidden sm:inline">Retries</span>
-          {activeScheduleCount > 0 && (
-            <span className="rounded-full bg-warn px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-primary-foreground">
-              {activeScheduleCount}
-            </span>
-          )}
-        </Button>
-        <Button type="button" variant="outline" size="sm" onClick={() => setAnalyticsOpen(true)}>
-          <BarChart3 />
-          <span className="hidden sm:inline">Analytics</span>
-        </Button>
-        <Button type="button" variant="outline" size="icon" className="relative" onClick={() => setAlertsOpen(true)} aria-label={alertCount ? `Alerts, ${alertCount} unread` : "Alerts"}>
-          <Bell />
-          {alertCount > 0 && <span className="absolute -right-1 -top-1 flex min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] leading-4 text-destructive-foreground">{alertCount > 99 ? "99+" : alertCount}</span>}
-        </Button>
-        <Button type="button" variant="outline" size="sm" onClick={() => setComposerOpen(true)}>
-          Send request
-        </Button>
-        <Button type="button" variant="outline" size="icon" onClick={() => setSettingsOpen(true)} aria-label="Settings">
-          <Settings />
-        </Button>
+        <div className="flex items-center gap-2 max-sm:w-full">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="relative"
+            onClick={() => setSchedulesOpen(true)}
+            aria-label={activeScheduleCount ? `Scheduled retries, ${activeScheduleCount} active` : "Scheduled retries"}
+          >
+            <RotateCw className={activeScheduleCount > 0 ? "text-warn" : undefined} />
+            <span className="hidden sm:inline">Retries</span>
+            {activeScheduleCount > 0 && (
+              <span className="rounded-full bg-warn px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-primary-foreground">
+                {activeScheduleCount}
+              </span>
+            )}
+          </Button>
+          <Button type="button" variant="outline" size="sm" aria-label="Analytics" onClick={() => setAnalyticsOpen(true)}>
+            <BarChart3 />
+            <span className="hidden sm:inline">Analytics</span>
+          </Button>
+          <Button type="button" variant="outline" size="icon" className="relative" onClick={() => setAlertsOpen(true)} aria-label={alertCount ? `Alerts, ${alertCount} unread` : "Alerts"}>
+            <Bell />
+            {alertCount > 0 && <span className="absolute -right-1 -top-1 flex min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] leading-4 text-destructive-foreground">{alertCount > 99 ? "99+" : alertCount}</span>}
+          </Button>
+          <Button type="button" className="max-sm:grow" size="sm" onClick={() => setComposerOpen(true)}>
+            Send request
+          </Button>
+          <Button type="button" variant="outline" size="icon" onClick={() => setSettingsOpen(true)} aria-label="Settings">
+            <Settings />
+          </Button>
+        </div>
       </header>
 
       <div className="grid min-h-0 flex-1 md:grid-cols-[340px_minmax(0,1fr)]">
-        <aside className={`${selectedId ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-col border-r`}>
+        <aside className={`${selectedId ? "hidden md:flex" : "flex"} min-h-0 min-w-0 flex-col border-r bg-card`}>
           <div className="grid min-w-0 gap-2 border-b p-3">
             <Input
               value={query}
@@ -649,7 +651,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
                 <div className="space-y-3 p-4 text-sm">
                   <p className="font-medium">Waiting for the first request.</p>
                   <p className="text-muted-foreground">
-                    Use the guided demo on the right, send the cURL below, or forward deliveries locally with the CLI.
+                    Use the guided demo, send the cURL below, or forward deliveries locally with the CLI.
                   </p>
                   <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-[11px] leading-relaxed">{`hooktrace listen ${endpointId} --token <owner-token> --forward http://localhost:3000/webhooks`}</pre>
                   <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-[11px] leading-relaxed">{sampleCurl}</pre>
@@ -668,7 +670,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
                         setFollow(false);
                         setSelectedId(event.id);
                       }}
-                      className={`w-full border-b px-3 py-3 text-left ${active ? "bg-muted" : "hover:bg-muted/60"}`}
+                      className={`w-full border-b px-3 py-3 text-left ${active ? "bg-blue-50 shadow-[inset_3px_0_var(--primary)]" : "hover:bg-muted/60"}`}
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className={`font-mono text-xs ${methodClass(event.method)}`}>{event.method}</span>
@@ -1080,8 +1082,8 @@ function SignatureDot({ status }: { status: "valid" | "invalid" | null }) {
 }
 
 function methodClass(method: string): string {
-  if (method === "GET") return "text-sky-300";
-  if (method === "POST") return "text-lime";
+  if (method === "GET") return "text-violet-700";
+  if (method === "POST") return "text-primary";
   if (method === "DELETE") return "text-destructive";
   if (method === "PUT" || method === "PATCH") return "text-warn";
   return "text-muted-foreground";

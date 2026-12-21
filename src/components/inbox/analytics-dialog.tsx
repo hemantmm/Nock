@@ -109,7 +109,7 @@ export function AnalyticsDialog({
                 <span>Incoming traffic ({data.window === "24h" ? "hourly" : "daily"}, local time)</span>
                 <span className="flex items-center gap-3">
                   <span className="inline-flex items-center gap-1">
-                    <span className="inline-block size-2 rounded-xs bg-lime" /> Valid / total
+                    <span className="inline-block size-2 rounded-xs bg-primary" /> Valid / total
                   </span>
                   <span className="inline-flex items-center gap-1">
                     <span className="inline-block size-2 rounded-xs bg-destructive" /> Invalid sig
@@ -127,7 +127,7 @@ export function AnalyticsDialog({
                       title={`${formatAnalyticsBucketTooltip(bucket.start, bucket.label)}: ${bucket.total} total, ${bucket.valid} valid, ${bucket.invalid} invalid`}
                     >
                       <div
-                        className="w-full overflow-hidden rounded-t-xs bg-lime/80 transition-all"
+                        className="w-full overflow-hidden rounded-t-xs bg-primary/80 transition-all"
                         style={{ height: `${bucket.total === 0 ? 2 : Math.max(6, totalPct)}%`, opacity: bucket.total === 0 ? 0.25 : 1 }}
                       >
                         {bucket.invalid > 0 && (

@@ -192,7 +192,7 @@ export function AlertsDialog({
                       alert.type === "signature_failure"
                         ? "text-destructive"
                         : alert.type === "test"
-                          ? "text-lime"
+                          ? "text-primary"
                           : "text-warn"
                     }`}
                   />

@@ -22,14 +22,13 @@ hooktrace logout`;
 export function DocsPage() {
   return (
     <div className="min-h-dvh">
-      <div className="h-1 bg-lime" />
-      <header className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-5 py-5">
+      <header className="mx-auto mb-9 flex max-w-5xl flex-wrap items-center justify-between gap-4 border-b px-5 py-5">
         <Link href="/" className="flex items-center gap-2.5">
           <Mark className="size-8" />
           <span className="font-display text-xl tracking-tight">HookTrace</span>
         </Link>
         <nav className="flex items-center gap-4 text-sm">
-          <Link href="/" className="text-muted-foreground hover:text-foreground">
+          <Link href="/" className="hidden text-muted-foreground hover:text-foreground sm:inline">
             Home
           </Link>
           <Link href="/dashboard" className="text-muted-foreground hover:text-foreground">
@@ -41,25 +40,25 @@ export function DocsPage() {
         </nav>
       </header>
 
-      <main className="mx-auto grid max-w-5xl gap-10 px-5 pb-20">
+      <main className="mx-auto grid max-w-5xl grid-cols-1 gap-10 px-5 pb-20 [overflow-wrap:anywhere]">
         <section>
-          <p className="font-mono text-xs uppercase tracking-[0.18em] text-lime">Documentation</p>
+          <p className="font-mono text-xs uppercase tracking-[0.18em] text-primary">Documentation</p>
           <h1 className="mt-2 font-display text-4xl sm:text-5xl">API, CLI, and signature verification</h1>
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
             HookTrace captures the exact wire bytes sent to <code className="font-mono">/h/:endpointId</code>, verifies
             provider signatures with failure diagnostics, and lets you replay or stream deliveries to localhost.
           </p>
           <div className="mt-4 flex flex-wrap gap-3 text-sm">
-            <a href="#signatures" className="rounded-lg border px-3 py-1.5 hover:bg-muted">
+            <a href="#signatures" className="rounded-lg border bg-card px-3 py-1.5 hover:bg-muted">
               Signature schemes
             </a>
-            <a href="#cli" className="rounded-lg border px-3 py-1.5 hover:bg-muted">
+            <a href="#cli" className="rounded-lg border bg-card px-3 py-1.5 hover:bg-muted">
               CLI reference
             </a>
-            <a href="#api" className="rounded-lg border px-3 py-1.5 hover:bg-muted">
+            <a href="#api" className="rounded-lg border bg-card px-3 py-1.5 hover:bg-muted">
               HTTP API
             </a>
-            <a href="#cron" className="rounded-lg border px-3 py-1.5 hover:bg-muted">
+            <a href="#cron" className="rounded-lg border bg-card px-3 py-1.5 hover:bg-muted">
               Serverless & cron
             </a>
           </div>
@@ -72,7 +71,7 @@ export function DocsPage() {
             trailing newlines, CRLF vs LF, UTF-8 BOMs, and re-serialized JSON.
           </p>
           <div className="overflow-x-auto rounded-2xl border bg-card">
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[580px] text-left text-sm">
               <thead className="border-b text-xs text-muted-foreground">
                 <tr>
                   <th className="px-4 py-3">Provider</th>
@@ -120,7 +119,7 @@ export function DocsPage() {
             </pre>
           </div>
           <div className="overflow-x-auto rounded-2xl border bg-card">
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[580px] text-left text-sm">
               <thead className="border-b text-xs text-muted-foreground">
                 <tr>
                   <th className="px-4 py-3">Command</th>
@@ -146,7 +145,7 @@ export function DocsPage() {
             token. Cookie-authenticated mutations require <code className="font-mono">x-csrf-token</code>.
           </p>
           <div className="overflow-x-auto rounded-2xl border bg-card">
-            <table className="w-full text-left text-sm">
+            <table className="w-full min-w-[580px] text-left text-sm">
               <thead className="border-b text-xs text-muted-foreground">
                 <tr>
                   <th className="px-4 py-3">Endpoint</th>

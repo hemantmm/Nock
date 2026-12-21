@@ -57,7 +57,6 @@ export function SettingsPage() {
 
   return (
     <div className="min-h-dvh">
-      <div className="h-1 bg-lime" />
       <AccountHeader email={me?.email} />
       <main className="mx-auto grid max-w-3xl gap-8 px-5 pb-16">
         <div>

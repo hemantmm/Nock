@@ -1,0 +1,43 @@
+.hero {
+  background: radial-gradient(ellipse 80% 50% at 50% 60%, #ebf3ff, transparent),
+    linear-gradient(#fff 4%, #f5f9ff 50%, #fff 95%);
+  isolation: isolate;
+}
+
+.hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(#afc9fa 0.8px, transparent 1px) center / 18px 18px;
+  mask-image: radial-gradient(ellipse 45% 47% at 0 32%, #0009, transparent),
+    radial-gradient(ellipse 45% 47% at 100% 32%, #0009, transparent);
+}
+
+.signal-waves {
+  z-index: -1;
+  overflow: hidden;
+  top: 60px;
+  height: clamp(220px, 29vw, 440px);
+}
+
+.signal-waves svg {
+  width: clamp(19%, 50% - 275px, 36%);
+}
+
+.demo-frame {
+  background: rgb(223 234 255 / 65%);
+  box-shadow: 0 24px 75px -28px #325ebc40, 0 5px 20px -6px #245bfa12, inset 0 0 0 1px #cadbfd;
+}
+
+@media (max-width: 639px) {
+  .signal-waves {
+    top: calc(48px + 6vw);
+    height: 94px;
+  }
+  .signal-waves svg {
+    width: 29%;
+    margin-inline: -10%;
+    opacity: 0.8;
+  }
+}
