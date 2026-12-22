@@ -236,20 +236,47 @@ export async function latestEventId(endpointId: string): Promise<string | null> 
   return row?.id ?? null;
 }
 
-export async function listEventsAfter(endpointId: string, afterEventId: string): Promise<Event[]> {
-  const cursor = await prisma.event.findFirst({ where: { id: afterEventId, endpointId } });
-  if (!cursor) return [];
-  return prisma.event.findMany({
-    where: {
-      endpointId,
-      OR: [
-        { createdAt: { gt: cursor.createdAt } },
-        { createdAt: cursor.createdAt, id: { gt: cursor.id } },
-      ],
-    },
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-    take: 200,
+export const EVENTS_AFTER_PAGE_SIZE = 200;
+
+export async function* paginateEventsAfter(
+  endpointId: string,
+  afterEventId: string,
+  options?: { pageSize?: number; signal?: AbortSignal },
+): AsyncGenerator<Event[]> {
+  const pageSize = Math.max(1, options?.pageSize ?? EVENTS_AFTER_PAGE_SIZE);
+  const initial = await prisma.event.findFirst({
+    where: { id: afterEventId, endpointId },
+    select: { id: true, createdAt: true },
   });
+  if (!initial) return;
+
+  let cursor: { id: string; createdAt: Date } = initial;
+  while (!options?.signal?.aborted) {
+    const batch = await prisma.event.findMany({
+      where: {
+        endpointId,
+        OR: [
+          { createdAt: { gt: cursor.createdAt } },
+          { createdAt: cursor.createdAt, id: { gt: cursor.id } },
+        ],
+      },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      take: pageSize,
+    });
+    if (batch.length === 0) break;
+    yield batch;
+    if (batch.length < pageSize) break;
+    const last = batch[batch.length - 1]!;
+    cursor = { id: last.id, createdAt: last.createdAt };
+  }
+}
+
+export async function listEventsAfter(endpointId: string, afterEventId: string): Promise<Event[]> {
+  const events: Event[] = [];
+  for await (const batch of paginateEventsAfter(endpointId, afterEventId)) {
+    events.push(...batch);
+  }
+  return events;
 }
 
 export function toSummary(event: Event): EventSummary {

@@ -1,4 +1,4 @@
-import { latestEventId, listEventsAfter, toSummary } from "@/lib/capture";
+import { latestEventId, paginateEventsAfter, toSummary } from "@/lib/capture";
 import { subscribe } from "@/lib/bus";
 import { requireEndpoint } from "@/lib/endpoints";
 import { json } from "@/lib/http";
@@ -18,16 +18,39 @@ export async function GET(req: Request, context: RouteContext): Promise<Response
   const encoder = new TextEncoder();
   let unsubscribe = () => {};
   let heartbeat: ReturnType<typeof setInterval> | undefined;
+  let closed = false;
+  const cleanup = () => {
+    closed = true;
+    if (heartbeat) clearInterval(heartbeat);
+    heartbeat = undefined;
+    unsubscribe();
+  };
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       const send = (idLine: string | null, message: LiveMessage) => {
+        if (closed || req.signal.aborted) return;
         const prefix = idLine ? `id: ${idLine}\n` : "";
-        controller.enqueue(encoder.encode(`${prefix}data: ${JSON.stringify(message)}\n\n`));
+        try {
+          controller.enqueue(encoder.encode(`${prefix}data: ${JSON.stringify(message)}\n\n`));
+        } catch {
+          cleanup();
+        }
       };
+
+      const onAbort = () => {
+        cleanup();
+        try {
+          controller.close();
+        } catch {
+          // Already closed.
+        }
+      };
+      req.signal.addEventListener("abort", onAbort, { once: true });
 
       let replaying = true;
       const queued: LiveMessage[] = [];
       unsubscribe = subscribe(endpoint.id, (message) => {
+        if (closed || req.signal.aborted) return;
         if (replaying) queued.push(message);
         else send(message.type === "event" ? message.event.id : null, message);
       });
@@ -37,11 +60,19 @@ export async function GET(req: Request, context: RouteContext): Promise<Response
         send(null, { type: "hello", endpointId: endpoint.id, latestEventId: latest });
         const seen = new Set<string>();
         if (lastEventId) {
-          const missed = await listEventsAfter(endpoint.id, lastEventId);
-          for (const event of missed) {
-            seen.add(event.id);
-            send(event.id, { type: "event", event: toSummary(event) });
+          for await (const batch of paginateEventsAfter(endpoint.id, lastEventId, { signal: req.signal })) {
+            if (closed || req.signal.aborted) break;
+            for (const event of batch) {
+              if (closed || req.signal.aborted) break;
+              seen.add(event.id);
+              send(event.id, { type: "event", event: toSummary(event) });
+            }
           }
+        }
+        if (closed || req.signal.aborted) {
+          cleanup();
+          queued.length = 0;
+          return;
         }
         replaying = false;
         for (const message of queued.splice(0)) {
@@ -50,31 +81,37 @@ export async function GET(req: Request, context: RouteContext): Promise<Response
         }
       } catch {
         replaying = false;
-        for (const message of queued.splice(0)) {
-          send(message.type === "event" ? message.event.id : null, message);
+        queued.length = 0;
+        const wasClosed = closed || req.signal.aborted;
+        cleanup();
+        if (!wasClosed) {
+          try {
+            controller.close();
+          } catch {
+            // Already closed.
+          }
         }
+        return;
       }
 
+      if (closed || req.signal.aborted) {
+        cleanup();
+        return;
+      }
       heartbeat = setInterval(() => {
+        if (closed || req.signal.aborted) {
+          cleanup();
+          return;
+        }
         try {
           controller.enqueue(encoder.encode(`: ping\n\n`));
         } catch {
-          // The client is gone.
+          cleanup();
         }
       }, 15_000);
-      req.signal.addEventListener("abort", () => {
-        if (heartbeat) clearInterval(heartbeat);
-        unsubscribe();
-        try {
-          controller.close();
-        } catch {
-          // Already closed.
-        }
-      });
     },
     cancel() {
-      if (heartbeat) clearInterval(heartbeat);
-      unsubscribe();
+      cleanup();
     },
   });
 
