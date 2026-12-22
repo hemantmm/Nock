@@ -33,6 +33,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ApiError, api } from "@/lib/client/api";
 import { saveEndpoint, tokenFor } from "@/lib/client/storage";
 import { toCurl } from "@/lib/curl";
+import { mergeEventPages, resolveNextCursor, type EventListLoadMode } from "@/lib/events-list";
 import { parseHeaderLines } from "@/lib/headers";
 import { formatAbsolute } from "@/lib/format";
 import type { LiveMessage } from "@/lib/live";
@@ -69,6 +70,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
   const [detailError, setDetailError] = useState("");
   const [listError, setListError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [live, setLive] = useState(false);
   const [follow, setFollow] = useState(true);
   const [unseen, setUnseen] = useState(0);
@@ -100,6 +102,10 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
   const demoInitRef = useRef(false);
   const followRef = useRef(true);
   const selectedRef = useRef<string | null>(null);
+  const listGenerationRef = useRef(0);
+  const listReplacingRef = useRef(false);
+  const hasLoadedMoreRef = useRef(false);
+  const loadingMoreRef = useRef(false);
 
   useEffect(() => {
     followRef.current = follow;
@@ -144,39 +150,76 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
   }, [query]);
 
   const loadList = useCallback(
-    async (activeToken: string | null, cursor?: string) => {
-      try {
-      const params = new URLSearchParams();
-      if (method !== "ALL") params.set("method", method);
-      if (verification !== "all") params.set("verification", verification);
-      if (status.trim()) params.set("status", status.trim());
-      if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
-      const selectedRange = RANGES.find((item) => item.id === range);
-      if (selectedRange?.ms) params.set("from", new Date(Date.now() - selectedRange.ms).toISOString());
-      if (cursor) params.set("cursor", cursor);
-      const page = await api<{ events: EventSummary[]; nextCursor: string | null }>(
-        `/api/endpoints/${endpointId}/events?${params.toString()}`,
-        activeToken,
-      );
-      setListError("");
-      setNextCursor(page.nextCursor);
-      setEvents((current) => {
-        const next = cursor ? [...current, ...page.events] : page.events;
-        if (next.some((item) => item.sourceIp !== "sample")) setDemoActive(false);
-        return next;
-      });
-      if (!cursor) {
-        setSelectedId((current) => {
-          if (followRef.current) return page.events[0]?.id ?? null;
-          return current;
-        });
+    async (
+      activeToken: string | null,
+      options?: { cursor?: string; mode?: Exclude<EventListLoadMode, "append"> },
+    ) => {
+      const cursor = options?.cursor;
+      const mode: EventListLoadMode = cursor ? "append" : (options?.mode ?? "merge");
+      if (mode !== "replace" && listReplacingRef.current) return null;
+      if (mode === "append" && loadingMoreRef.current) return null;
+
+      const generation = mode === "replace" ? ++listGenerationRef.current : listGenerationRef.current;
+      if (mode === "replace") {
+        hasLoadedMoreRef.current = false;
+        listReplacingRef.current = true;
+        loadingMoreRef.current = false;
+        setLoadingMore(false);
+      } else if (mode === "append") {
+        loadingMoreRef.current = true;
+        setLoadingMore(true);
       }
-      return page;
-    } catch (error) {
-      setListError(error instanceof Error ? error.message : "Could not load requests.");
-      return null;
-    }
-  },
+
+      try {
+        const params = new URLSearchParams();
+        if (method !== "ALL") params.set("method", method);
+        if (verification !== "all") params.set("verification", verification);
+        if (status.trim()) params.set("status", status.trim());
+        if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
+        const selectedRange = RANGES.find((item) => item.id === range);
+        if (selectedRange?.ms) params.set("from", new Date(Date.now() - selectedRange.ms).toISOString());
+        if (cursor) params.set("cursor", cursor);
+        const page = await api<{ events: EventSummary[]; nextCursor: string | null }>(
+          `/api/endpoints/${endpointId}/events?${params.toString()}`,
+          activeToken,
+        );
+        if (generation !== listGenerationRef.current) return null;
+        if (mode === "replace") listReplacingRef.current = false;
+        if (mode === "append") hasLoadedMoreRef.current = true;
+        const hasLoadedMore = hasLoadedMoreRef.current;
+        setListError("");
+        setNextCursor((currentCursor) =>
+          resolveNextCursor({
+            mode,
+            currentCursor,
+            incomingCursor: page.nextCursor,
+            hasLoadedMore,
+          }),
+        );
+        setEvents((current) => {
+          const next = mode === "replace" ? page.events : mergeEventPages(current, page.events);
+          if (next.some((item) => item.sourceIp !== "sample")) setDemoActive(false);
+          return next;
+        });
+        if (mode !== "append") {
+          setSelectedId((current) => {
+            if (followRef.current) return page.events[0]?.id ?? null;
+            return current;
+          });
+        }
+        return page;
+      } catch (error) {
+        if (generation !== listGenerationRef.current) return null;
+        if (mode === "replace") listReplacingRef.current = false;
+        setListError(error instanceof Error ? error.message : "Could not load requests.");
+        return null;
+      } finally {
+        if (mode === "append" && generation === listGenerationRef.current) {
+          loadingMoreRef.current = false;
+          setLoadingMore(false);
+        }
+      }
+    },
     [debouncedQuery, endpointId, method, range, status, verification],
   );
 
@@ -195,7 +238,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
         }
         demoInitRef.current = true;
         if (token) saveEndpoint({ id: view.id, token, name: view.name, createdAt: view.createdAt });
-        await loadList(token);
+        await loadList(token, { mode: "replace" });
       } catch (error) {
         if (cancelled) return;
         if (error instanceof ApiError && error.status === 404) {
@@ -319,7 +362,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
         return;
       }
       if (message.type === "refresh") {
-        void loadList(token);
+        void loadList(token, { mode: "merge" });
         void refreshScheduleCount(token);
         if (selectedRef.current) {
           void api<EventDetailType>(`/api/endpoints/${endpointId}/events/${selectedRef.current}`, token)
@@ -329,7 +372,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
         return;
       }
       if (message.type !== "event") return;
-      void loadList(token).then(() => {
+      void loadList(token, { mode: "merge" }).then(() => {
         if (followRef.current) setSelectedId(message.event.id);
         else setUnseen((count) => count + 1);
       });
@@ -347,7 +390,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
     if (!token && !session) return;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "hidden") return;
-      void loadList(token);
+      void loadList(token, { mode: "merge" });
     }, 3000);
     return () => window.clearInterval(timer);
   }, [loadList, token, session]);
@@ -413,7 +456,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
       setDemoProvider(provider);
       setDemoActive(true);
       setSelectedId(result.eventId);
-      await loadList(token);
+      await loadList(token, { mode: "merge" });
     } catch (error) {
       setDemoError(error instanceof Error ? error.message : "Could not send sample request.");
     } finally {
@@ -448,7 +491,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
       setComposerOpen(false);
       setFollow(true);
       setSelectedId(eventId);
-      void loadList(token);
+      void loadList(token, { mode: "merge" });
     } catch (error) {
       setRequestError(error instanceof Error ? error.message : "Could not send the request.");
     } finally {
@@ -690,8 +733,14 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
             </ul>
             {nextCursor && (
               <div className="p-3">
-                <Button type="button" variant="outline" size="sm" onClick={() => (token || session) && void loadList(token, nextCursor)}>
-                  Load earlier
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={loadingMore}
+                  onClick={() => (token || session) && void loadList(token, { cursor: nextCursor })}
+                >
+                  {loadingMore ? "Loading…" : "Load earlier"}
                 </Button>
               </div>
             )}
@@ -794,7 +843,7 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
               setDemoProvider(saved.signingProvider);
             }
             if (token) saveEndpoint({ id: saved.id, token, name: saved.name, createdAt: saved.createdAt });
-            void loadList(token);
+            void loadList(token, { mode: "merge" });
             if (selectedRef.current) {
               void api<EventDetailType>(`/api/endpoints/${endpointId}/events/${selectedRef.current}`, token)
                 .then(setDetail)
