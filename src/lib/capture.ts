@@ -98,6 +98,7 @@ export function verifyCaptured(
   endpoint: Endpoint,
   body: Buffer,
   headers: HeaderPair[],
+  now?: Date,
 ): VerificationResult | null {
   if (!isProvider(endpoint.signingProvider)) return null;
   const loaded = signingSecretOf(endpoint);
@@ -128,6 +129,7 @@ export function verifyCaptured(
     signingHeader: endpoint.signingHeader,
     signingEncoding: isSigningEncoding(endpoint.signingEncoding) ? endpoint.signingEncoding : "hex",
     timestampHeader: endpoint.timestampHeader,
+    now,
   });
 }
 
@@ -138,7 +140,12 @@ export async function reverifyRecentEvents(endpoint: Endpoint): Promise<void> {
     take: 200,
   });
   for (const event of events) {
-    const verification = verifyCaptured(endpoint, Buffer.from(event.body), asPairs(event.headers));
+    const verification = verifyCaptured(
+      endpoint,
+      Buffer.from(event.body),
+      asPairs(event.headers),
+      event.createdAt,
+    );
     await prisma.event.update({
       where: { id: event.id },
       data: {
