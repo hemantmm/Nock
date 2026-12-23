@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { compareEventsDesc, mergeEventPages, resolveNextCursor } from "../../src/lib/events-list";
+import {
+  FALLBACK_POLL_INTERVAL_MS,
+  LIVE_RECONCILE_INTERVAL_MS,
+  compareEventsDesc,
+  matchEventFilters,
+  mergeEventPages,
+  reconciliationIntervalMs,
+  resolveNextCursor,
+} from "../../src/lib/events-list";
 import type { EventSummary } from "../../src/lib/types";
 
 function makeEvent(
@@ -130,5 +138,50 @@ describe("events list merging and pagination", () => {
         hasLoadedMore: false,
       }),
     ).toBe("cursor_filtered_2");
+  });
+
+  it("matches live SSE events against active filters locally", () => {
+    const now = Date.parse("2026-12-23T12:00:00.000Z");
+    const event = makeEvent("evt_live", "2026-12-23T11:55:00.000Z", {
+      method: "POST",
+      path: "/webhooks/stripe",
+      bodyPreview: '{"customer":"cus_123"}',
+      responseStatus: 201,
+      verification: {
+        status: "valid",
+        provider: "stripe",
+        reason: "ok",
+        summary: "Valid",
+        detail: "Verified.",
+        checks: [],
+      },
+    });
+    const baseFilters = {
+      method: "ALL",
+      verification: "all",
+      status: "",
+      query: "",
+      rangeMs: 15 * 60 * 1000,
+    };
+
+    expect(matchEventFilters(event, baseFilters, now)).toBe("match");
+    expect(matchEventFilters(event, { ...baseFilters, method: "POST" }, now)).toBe("match");
+    expect(matchEventFilters(event, { ...baseFilters, method: "GET" }, now)).toBe("mismatch");
+    expect(matchEventFilters(event, { ...baseFilters, verification: "valid" }, now)).toBe("match");
+    expect(matchEventFilters(event, { ...baseFilters, verification: "invalid" }, now)).toBe("mismatch");
+    expect(matchEventFilters(event, { ...baseFilters, verification: "none" }, now)).toBe("mismatch");
+    expect(matchEventFilters(event, { ...baseFilters, status: "201" }, now)).toBe("match");
+    expect(matchEventFilters(event, { ...baseFilters, status: "500" }, now)).toBe("mismatch");
+    expect(matchEventFilters(event, { ...baseFilters, status: "20" }, now)).toBe("unknown");
+    expect(matchEventFilters(event, { ...baseFilters, rangeMs: 60 * 1000 }, now)).toBe("mismatch");
+    expect(matchEventFilters(event, { ...baseFilters, query: "CUS_123" }, now)).toBe("match");
+    expect(matchEventFilters(event, { ...baseFilters, query: "stripe" }, now)).toBe("match");
+    expect(matchEventFilters(event, { ...baseFilters, query: "missing_in_preview" }, now)).toBe("unknown");
+  });
+
+  it("uses slower reconciliation polling while live and faster fallback when disconnected", () => {
+    expect(reconciliationIntervalMs(true)).toBe(LIVE_RECONCILE_INTERVAL_MS);
+    expect(reconciliationIntervalMs(false)).toBe(FALLBACK_POLL_INTERVAL_MS);
+    expect(LIVE_RECONCILE_INTERVAL_MS).toBeGreaterThan(FALLBACK_POLL_INTERVAL_MS);
   });
 });

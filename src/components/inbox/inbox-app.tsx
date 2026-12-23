@@ -33,7 +33,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { ApiError, api } from "@/lib/client/api";
 import { saveEndpoint, tokenFor } from "@/lib/client/storage";
 import { toCurl } from "@/lib/curl";
-import { mergeEventPages, resolveNextCursor, type EventListLoadMode } from "@/lib/events-list";
+import {
+  matchEventFilters,
+  mergeEventPages,
+  reconciliationIntervalMs,
+  resolveNextCursor,
+  type EventListFilters,
+  type EventListLoadMode,
+} from "@/lib/events-list";
 import { parseHeaderLines } from "@/lib/headers";
 import { formatAbsolute } from "@/lib/format";
 import type { LiveMessage } from "@/lib/live";
@@ -106,6 +113,28 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
   const listReplacingRef = useRef(false);
   const hasLoadedMoreRef = useRef(false);
   const loadingMoreRef = useRef(false);
+  const eventIdsRef = useRef<Set<string>>(new Set());
+  const filtersRef = useRef<EventListFilters>({
+    method: "ALL",
+    verification: "all",
+    status: "",
+    query: "",
+    rangeMs: RANGES[2].ms,
+  });
+
+  useEffect(() => {
+    eventIdsRef.current = new Set(events.map((item) => item.id));
+  }, [events]);
+
+  useEffect(() => {
+    filtersRef.current = {
+      method,
+      verification,
+      status,
+      query: debouncedQuery,
+      rangeMs: RANGES.find((item) => item.id === range)?.ms ?? null,
+    };
+  }, [debouncedQuery, method, range, status, verification]);
 
   useEffect(() => {
     followRef.current = follow;
@@ -310,11 +339,21 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
     };
   }, [endpointId, selectedId, token, session]);
 
+  const loadListRef = useRef(loadList);
+  const refreshScheduleCountRef = useRef(refreshScheduleCount);
+  useEffect(() => {
+    loadListRef.current = loadList;
+  }, [loadList]);
+  useEffect(() => {
+    refreshScheduleCountRef.current = refreshScheduleCount;
+  }, [refreshScheduleCount]);
+
   useEffect(() => {
     if (!token && !session) return;
     let stopped = false;
     let retryMs = 1000;
     let controller: AbortController | null = null;
+    let hadConnected = false;
 
     const connect = async () => {
       while (!stopped) {
@@ -326,6 +365,10 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
           });
           if (!response.ok || !response.body) throw new Error("stream");
           setLive(true);
+          if (hadConnected) {
+            void loadListRef.current(token, { mode: "merge" });
+          }
+          hadConnected = true;
           retryMs = 1000;
           const reader = response.body.getReader();
           const decoder = new TextDecoder();
@@ -362,8 +405,8 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
         return;
       }
       if (message.type === "refresh") {
-        void loadList(token, { mode: "merge" });
-        void refreshScheduleCount(token);
+        void loadListRef.current(token, { mode: "merge" });
+        void refreshScheduleCountRef.current(token);
         if (selectedRef.current) {
           void api<EventDetailType>(`/api/endpoints/${endpointId}/events/${selectedRef.current}`, token)
             .then(setDetail)
@@ -372,10 +415,16 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
         return;
       }
       if (message.type !== "event") return;
-      void loadList(token, { mode: "merge" }).then(() => {
-        if (followRef.current) setSelectedId(message.event.id);
-        else setUnseen((count) => count + 1);
-      });
+      if (listReplacingRef.current) return;
+      const incoming = message.event;
+      const match = matchEventFilters(incoming, filtersRef.current);
+      if (match !== "match") return;
+      const alreadyPresent = eventIdsRef.current.has(incoming.id);
+      eventIdsRef.current.add(incoming.id);
+      setEvents((current) => mergeEventPages(current, [incoming]));
+      if (incoming.sourceIp !== "sample") setDemoActive(false);
+      if (followRef.current) setSelectedId(incoming.id);
+      else if (!alreadyPresent) setUnseen((count) => count + 1);
     };
 
     void connect();
@@ -384,16 +433,17 @@ export function InboxApp({ endpointId }: { endpointId: string }) {
       controller?.abort();
       setLive(false);
     };
-  }, [endpointId, loadList, refreshScheduleCount, token, session]);
+  }, [endpointId, token, session]);
 
   useEffect(() => {
     if (!token && !session) return;
+    const intervalMs = reconciliationIntervalMs(live);
     const timer = window.setInterval(() => {
       if (document.visibilityState === "hidden") return;
       void loadList(token, { mode: "merge" });
-    }, 3000);
+    }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [loadList, token, session]);
+  }, [live, loadList, token, session]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
