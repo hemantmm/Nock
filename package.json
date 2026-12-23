@@ -8,7 +8,7 @@
     "vercel-build": "prisma migrate deploy && npm run build",
     "start": "next start -p 4317 -H 0.0.0.0",
     "lint": "eslint",
-    "test": "prisma migrate deploy && DATABASE_URL=\"postgresql://hooktrace:hooktrace@127.0.0.1:54329/hooktrace_test?schema=public\" prisma migrate deploy && vitest run",
+    "test": "node scripts/run-tests.mjs",
     "test:unit": "vitest run tests/unit",
     "db:up": "docker compose up -d",
     "db:migrate": "prisma migrate dev",
