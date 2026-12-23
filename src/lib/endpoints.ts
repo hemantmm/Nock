@@ -435,13 +435,15 @@ export function presentEndpoint(
 ): EndpointView & {
   signingSecret?: string | null;
 } {
+  const role = options?.role ?? "owner";
+  const includeSecret = Boolean(options?.includeSecret && hasWorkspacePermission(role, "admin"));
   let preview: string | null = null;
   let signingSecret: string | null = null;
   if (endpoint.signingSecretEnc) {
     try {
       const plain = decryptSecret(endpoint.signingSecretEnc);
       preview = secretPreview(plain);
-      if (options?.includeSecret) signingSecret = plain;
+      if (includeSecret) signingSecret = plain;
     } catch {
       preview = "unavailable";
     }
@@ -461,7 +463,7 @@ export function presentEndpoint(
     hookPath: `/h/${endpoint.id}`,
     workspaceId: endpoint.workspaceId ?? null,
     workspaceName: options?.workspaceName ?? null,
-    role: options?.role ?? "owner",
+    role,
     responseStatus: endpoint.responseStatus,
     responseBody: endpoint.responseBody,
     responseContentType: endpoint.responseContentType,
@@ -483,7 +485,7 @@ export function presentEndpoint(
     retryMaxDelaySeconds: endpoint.retryMaxDelaySeconds,
     createdAt: endpoint.createdAt.toISOString(),
     ...(options?.stats ? { stats: options.stats } : {}),
-    ...(options?.includeSecret ? { signingSecret } : {}),
+    ...(includeSecret ? { signingSecret } : {}),
   };
 }
 

@@ -18,12 +18,13 @@ type RouteContext = { params: Promise<{ id: string }> };
 export async function GET(req: Request, context: RouteContext): Promise<Response> {
   try {
     const { id } = await context.params;
-    const access = await requireEndpointWithRole(req, id, "read");
-    if (!access) return json({ error: "Endpoint not found." }, 404);
     const url = new URL(req.url);
+    const includeSecret = url.searchParams.get("includeSecret") === "1";
+    const access = await requireEndpointWithRole(req, id, includeSecret ? "manage" : "read");
+    if (!access) return json({ error: "Endpoint not found." }, 404);
     return json(
       presentEndpoint(access.endpoint, {
-        includeSecret: url.searchParams.get("includeSecret") === "1",
+        includeSecret,
         workspaceName: access.workspaceName,
         role: access.role,
       }),
