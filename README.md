@@ -174,6 +174,10 @@ npm test
 | `DATABASE_URL` | Postgres connection string. Compose publishes `127.0.0.1:54329`. |
 | `HOOKTRACE_ENCRYPTION_KEY` | Encrypts signing secrets. Required in production. A long random string is hashed to the AES key; a 32-byte base64 value is used raw. |
 | `CRON_SECRET` | Bearer token for `/api/cron/cleanup` and `/api/cron/retries`. Both routes stay closed if this is unset. |
+| `RETRY_WORKER_INTERVAL_MS` | Poll interval for `npm run worker:retries` in ms. Default `5000` (minimum `1000`). |
+| `RETRY_WORKER_BATCH_SIZE` | Maximum retries claimed per worker tick. Default `20`. |
+| `RETRY_WORKER_CONCURRENCY` | Maximum concurrent replay attempts in the retry worker. Default `5`. |
+| `HOOKTRACE_DISABLE_INLINE_RETRIES` | Set to `true` on web servers when running the dedicated retry worker separately. |
 | `EVENT_RETENTION_DAYS` | Default retention for new endpoints. Each endpoint can override it. |
 | `HOOKTRACE_ALLOW_PRIVATE_TARGETS` | `true` allows replay to loopback and RFC1918 addresses. Leave `false` on any shared host. |
 | `HOOKTRACE_MAX_BODY_BYTES` | Capture limit. Default `1048576`. |
@@ -191,12 +195,12 @@ HookTrace runs as a Next.js Node server plus Postgres.
 1. Create a Neon database and copy its pooled connection string into `DATABASE_URL`.
 2. Set `HOOKTRACE_ENCRYPTION_KEY` and `CRON_SECRET` to long random values. Keep `HOOKTRACE_ALLOW_PRIVATE_TARGETS` unset or `false`.
 3. The repository's `vercel.json` runs `npm run vercel-build`, which applies `prisma migrate deploy` before the regular Next.js build. Install command can stay `npm install` (`postinstall` runs `prisma generate`).
-4. `vercel.json` schedules `GET /api/cron/cleanup` and `GET /api/cron/retries` daily. Set `CRON_SECRET` in Vercel; both routes verify its bearer authorization.
-5. SSE on Vercel is bounded by the function duration. The inbox reconnects, and the 3 second poll still shows new requests. For immediate multi-instance live updates, run the app as one Node process instead.
+4. `vercel.json` schedules `GET /api/cron/cleanup` daily. Set `CRON_SECRET` in Vercel; `/api/cron/cleanup` and `/api/cron/retries` both verify its bearer authorization. Because retry delays are measured in seconds, do **not** rely on a daily Vercel cron for replay retries—run the dedicated retry worker (`npm run worker:retries:build && npm run worker:retries`) on a long-running host (Railway, Fly, Render, or a VPS) pointed at the same `DATABASE_URL` and `HOOKTRACE_ENCRYPTION_KEY`, or trigger `POST /api/cron/retries` every minute from an external scheduler.
+5. SSE on Vercel is bounded by the function duration. The inbox reconnects, and fallback polling keeps showing new requests. For immediate multi-instance live updates, run the app as one Node process instead.
 
 **A single Node process**
 
-Railway, Fly, Render, or a VPS fit the live stream better because the ingest route and the SSE route share a process. Point `DATABASE_URL` at Neon or any managed Postgres, run `npx prisma migrate deploy`, then `npm run build && npm start`. The process listens on port `4317`. Put a reverse proxy in front and let it set `X-Forwarded-For` so source IPs are the caller's.
+Railway, Fly, Render, or a VPS fit the live stream better because the ingest route and the SSE route share a process. Point `DATABASE_URL` at Neon or any managed Postgres, run `npx prisma migrate deploy`, then `npm run build && npm start`. The process listens on port `4317`. Put a reverse proxy in front and let it set `X-Forwarded-For` so source IPs are the caller's. To run retries in a separate worker process, set `HOOKTRACE_DISABLE_INLINE_RETRIES=true` on the web service and run `npm run worker:retries:build && npm run worker:retries` (or `npm run worker:retries:once` from a scheduler).
 
 Do not turn on private replay targets on a public host. A caller who can open an inbox could otherwise ask the server to fetch internal addresses.
 
