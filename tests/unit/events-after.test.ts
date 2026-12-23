@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { publish } from "../../src/lib/bus";
 
 let store: Event[] = [];
-let findManyCalls: Array<{ take?: number }> = [];
+let findManyCalls: Array<{ take?: number; select?: Record<string, boolean> }> = [];
 let findManyErrorAtCall: number | null = null;
 let findManyCount = 0;
 
@@ -42,9 +42,10 @@ const mockPrisma = {
         OR: Array<{ createdAt: { gt?: Date } | Date; id?: { gt: string } }>;
       };
       take: number;
+      select?: Record<string, boolean>;
     }) => {
       findManyCount += 1;
-      findManyCalls.push({ take: args.take });
+      findManyCalls.push({ take: args.take, select: args.select });
       if (findManyErrorAtCall !== null && findManyCount === findManyErrorAtCall) {
         throw new Error("simulated database failure");
       }
@@ -76,9 +77,13 @@ vi.mock("../../src/lib/endpoints", () => ({
   signingSecretOf: () => ({ secret: null }),
 }));
 
-const { EVENTS_AFTER_PAGE_SIZE, listEventsAfter, paginateEventsAfter, toSummary } = await import(
-  "../../src/lib/capture"
-);
+const {
+  EVENT_SUMMARY_SELECT,
+  EVENTS_AFTER_PAGE_SIZE,
+  listEventsAfter,
+  paginateEventsAfter,
+  toSummary,
+} = await import("../../src/lib/capture");
 const { GET: streamGet } = await import("../../src/app/api/endpoints/[id]/stream/route");
 
 function makeEvent(endpointId: string, index: number, createdAt: Date): Event {
@@ -92,6 +97,7 @@ function makeEvent(endpointId: string, index: number, createdAt: Date): Event {
     headersText: "",
     body: new Uint8Array(),
     bodyText: "{}",
+    bodyPreview: "{}",
     bodySize: 2,
     bodyTruncated: false,
     contentType: "application/json",
@@ -145,6 +151,7 @@ describe("missed event replay pagination", () => {
     expect(replayed[replayed.length - 1]?.id).toBe("evt_0450");
     expect(findManyCalls).toHaveLength(3);
     expect(findManyCalls.every((call) => call.take === EVENTS_AFTER_PAGE_SIZE)).toBe(true);
+    expect(findManyCalls.every((call) => call.select === EVENT_SUMMARY_SELECT)).toBe(true);
   });
 
   it("handles exact page multiples and equal timestamps without skipping or duplicating", async () => {
@@ -168,7 +175,7 @@ describe("missed event replay pagination", () => {
   it("stops paginating when the abort signal fires", async () => {
     store = seedEvents("ep_test", 500);
     const controller = new AbortController();
-    const batches: Event[][] = [];
+    const batches: Array<Array<{ id: string }>> = [];
     for await (const batch of paginateEventsAfter("ep_test", "evt_0000", {
       pageSize: 100,
       signal: controller.signal,

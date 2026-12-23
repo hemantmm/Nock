@@ -141,6 +141,7 @@ model Event {
   headersText        String           @db.Text
   body               Bytes
   bodyText           String?          @db.Text
+  bodyPreview        String           @default("")
   bodySize           Int
   bodyTruncated      Boolean          @default(false)
   contentType        String?

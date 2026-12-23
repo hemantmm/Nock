@@ -45,6 +45,7 @@ function makeEvent(id: string, createdAt: Date, body: string, headers: HeaderPai
     headersText: "",
     body: new Uint8Array(Buffer.from(body, "utf8")),
     bodyText: body,
+    bodyPreview: body.slice(0, 180),
     bodySize: Buffer.byteLength(body),
     bodyTruncated: false,
     contentType: "application/json",

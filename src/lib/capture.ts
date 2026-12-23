@@ -19,6 +19,23 @@ import type {
 import { verifyRequest } from "./verify";
 import { decodeUtf8 } from "./verify/diagnose";
 
+export const EVENT_SUMMARY_SELECT = {
+  id: true,
+  method: true,
+  path: true,
+  query: true,
+  contentType: true,
+  bodyPreview: true,
+  bodySize: true,
+  bodyTruncated: true,
+  sourceIp: true,
+  responseStatus: true,
+  verification: true,
+  createdAt: true,
+} satisfies Prisma.EventSelect;
+
+export type EventSummaryRow = Prisma.EventGetPayload<{ select: typeof EVENT_SUMMARY_SELECT }>;
+
 export async function captureRequest(input: {
   endpoint: Endpoint;
   method: string;
@@ -31,6 +48,7 @@ export async function captureRequest(input: {
   sourceIp: string | null;
 }): Promise<Event> {
   const bodyText = decodeUtf8(input.body);
+  const bodyPreview = buildBodyPreview(bodyText, input.truncated, input.body.length);
   const verification = verifyCaptured(input.endpoint, input.body, input.headers);
   const event = await prisma.event.create({
     data: {
@@ -43,6 +61,7 @@ export async function captureRequest(input: {
       headersText: headersText(input.headers),
       body: new Uint8Array(input.body),
       bodyText,
+      bodyPreview,
       bodySize: input.body.length,
       bodyTruncated: input.truncated,
       contentType: input.contentType,
@@ -138,6 +157,12 @@ export async function reverifyRecentEvents(endpoint: Endpoint): Promise<void> {
     where: { endpointId: endpoint.id },
     orderBy: { createdAt: "desc" },
     take: 200,
+    select: {
+      id: true,
+      body: true,
+      headers: true,
+      createdAt: true,
+    },
   });
   for (const event of events) {
     const verification = verifyCaptured(
@@ -199,6 +224,7 @@ export async function listEvents(
     where: { AND: and },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: 51,
+    select: EVENT_SUMMARY_SELECT,
   });
   const page = rows.slice(0, 50);
   const last = page.at(-1);
@@ -249,7 +275,7 @@ export async function* paginateEventsAfter(
   endpointId: string,
   afterEventId: string,
   options?: { pageSize?: number; signal?: AbortSignal },
-): AsyncGenerator<Event[]> {
+): AsyncGenerator<EventSummaryRow[]> {
   const pageSize = Math.max(1, options?.pageSize ?? EVENTS_AFTER_PAGE_SIZE);
   const initial = await prisma.event.findFirst({
     where: { id: afterEventId, endpointId },
@@ -269,6 +295,7 @@ export async function* paginateEventsAfter(
       },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       take: pageSize,
+      select: EVENT_SUMMARY_SELECT,
     });
     if (batch.length === 0) break;
     yield batch;
@@ -278,15 +305,15 @@ export async function* paginateEventsAfter(
   }
 }
 
-export async function listEventsAfter(endpointId: string, afterEventId: string): Promise<Event[]> {
-  const events: Event[] = [];
+export async function listEventsAfter(endpointId: string, afterEventId: string): Promise<EventSummaryRow[]> {
+  const events: EventSummaryRow[] = [];
   for await (const batch of paginateEventsAfter(endpointId, afterEventId)) {
     events.push(...batch);
   }
   return events;
 }
 
-export function toSummary(event: Event): EventSummary {
+export function toSummary(event: EventSummaryRow): EventSummary {
   const verification = asVerification(event.verification);
   return {
     id: event.id,
@@ -294,7 +321,7 @@ export function toSummary(event: Event): EventSummary {
     path: event.path,
     query: asPairs(event.query),
     contentType: event.contentType,
-    bodyPreview: preview(event.bodyText, event.bodyTruncated, event.bodySize),
+    bodyPreview: event.bodyPreview,
     bodySize: event.bodySize,
     bodyTruncated: event.bodyTruncated,
     sourceIp: event.sourceIp,
@@ -369,7 +396,7 @@ export function toReplaySchedule(schedule: ReplaySchedule): ReplayScheduleView {
   };
 }
 
-function preview(text: string | null, truncated: boolean, size: number): string {
+export function buildBodyPreview(text: string | null, truncated: boolean, size: number): string {
   if (size === 0) return "";
   if (text === null) return truncated ? "Binary body, truncated" : "Binary body";
   const slice = text.slice(0, 180);
